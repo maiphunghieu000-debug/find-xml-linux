@@ -3413,7 +3413,11 @@
         function triggerFilePicker(event) {
             if (event) event.stopPropagation();
             if (window.__LINUX_RUST_DESKTOP__) {
-                invokeLinuxRustApi('/api/rust/pick-files', {}, 'Rust đa luồng đang chọn & bóc tách file XML/ZIP...');
+                openLinuxNativePicker(
+                    '/api/rust/pick-files',
+                    'file-input-multiple',
+                    'Đang mở hộp thoại chọn file XML/ZIP...'
+                );
                 return;
             }
             const el = document.getElementById('file-input-multiple');
@@ -3423,41 +3427,97 @@
         function triggerFolderPicker(event) {
             if (event) event.stopPropagation();
             if (window.__LINUX_RUST_DESKTOP__) {
-                invokeLinuxRustApi('/api/rust/pick-folder', {}, 'Rust đa luồng (Rayon + SIMD) đang quét toàn bộ thư mục...');
+                openLinuxNativePicker(
+                    '/api/rust/pick-folder',
+                    'file-input-folder',
+                    'Đang mở hộp thoại chọn thư mục chứa hóa đơn XML...'
+                );
                 return;
             }
             const el = document.getElementById('file-input-folder');
             if (el) el.click();
         }
 
+        async function openLinuxNativePicker(endpoint, fallbackInputId, openHint) {
+            if (window.__rustPickerBusy) {
+                showToast('Hộp thoại chọn đang mở, vui lòng hoàn tất hoặc đóng hộp thoại trước.');
+                return;
+            }
+            window.__rustPickerBusy = true;
+            try {
+                if (openHint) showToast(openHint);
+                const resp = await fetch(endpoint, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: '{}'
+                });
+                const data = await resp.json();
+                window.__rustPickerBusy = false;
+
+                if (!data || data.cancelled) return;
+                if (data.busy) {
+                    showToast('Hộp thoại chọn đang mở, vui lòng hoàn tất hoặc đóng hộp thoại trước.');
+                    return;
+                }
+                if (data.fallbackToWebInput) {
+                    const el = document.getElementById(fallbackInputId);
+                    if (el) el.click();
+                    return;
+                }
+                if (data.error) {
+                    showToast('Lỗi mở hộp thoại chọn: ' + data.error);
+                    return;
+                }
+                if (Array.isArray(data.paths) && data.paths.length > 0) {
+                    window.__rustLoadPaths(data.paths);
+                } else if (Array.isArray(data.invoices) || Array.isArray(data.errors)) {
+                    await window.__injectNativeParsedBatch(data);
+                }
+            } catch (err) {
+                window.__rustPickerBusy = false;
+                const el = document.getElementById(fallbackInputId);
+                if (el) {
+                    el.click();
+                } else {
+                    showToast('Lỗi kết nối bộ chọn thư mục cục bộ: ' + (err && err.message ? err.message : err));
+                }
+            }
+        }
+
         async function invokeLinuxRustApi(endpoint, payload, loadingMsg) {
             try {
                 showLoading(true, loadingMsg || 'Rust đa luồng đang bóc tách hóa đơn XML...');
+                const loadingText = document.getElementById('loading-text');
+                if (loadingText) loadingText.innerText = 'Đang quét song song trên CPU...';
                 const resp = await fetch(endpoint, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(payload || {})
                 });
                 const data = await resp.json();
-                showLoading(false);
-                if (!data || data.cancelled) return;
+                if (!data || data.cancelled) {
+                    showLoading(false);
+                    return;
+                }
                 if (data.error) {
+                    showLoading(false);
                     showToast('Lỗi xử lý Rust: ' + data.error);
                     return;
                 }
-                window.__injectNativeParsedBatch(data);
+                await window.__injectNativeParsedBatch(data);
             } catch (err) {
-                showLoading(false);
                 showToast('Lỗi kết nối bộ xử lý Rust cục bộ: ' + (err && err.message ? err.message : err));
+            } finally {
+                showLoading(false);
             }
         }
 
         window.__rustLoadPaths = function(paths) {
             if (!Array.isArray(paths) || paths.length === 0) return;
-            invokeLinuxRustApi('/api/rust/parse-paths', { paths: paths }, 'Rust đa luồng đang bóc tách ' + paths.length + ' đường dẫn...');
+            invokeLinuxRustApi('/api/rust/parse-paths', { paths: paths }, 'Rust đa luồng (Rayon + SIMD) đang quét ' + paths.length + ' đường dẫn...');
         };
 
-        window.__injectNativeParsedBatch = function(batch) {
+        window.__injectNativeParsedBatch = async function(batch) {
             if (!batch) return;
             const prevValid = masterInvoices.length;
             const prevDup = duplicateFiles.length;
@@ -3475,35 +3535,45 @@
             }
 
             const invs = Array.isArray(batch.invoices) ? batch.invoices : [];
-            for (let i = 0; i < invs.length; i++) {
-                const inv = invs[i];
-                if (inv.rootFolder && inv.rootFolder !== 'ThuMucHoaDon') {
-                    lastAutoRootFolder = inv.rootFolder;
-                    try { localStorage.setItem('XML_AUTO_ROOT_FOLDER', inv.rootFolder); } catch (e) {}
-                }
-                const normNumber = (inv.number || '').replace(/\s+/g, '').replace(/^0+/, '') || '0';
-                const uniqueKey = `${inv.sellerTax || 'UNKNOWN'}_${inv.series || 'NOSERIES'}_${normNumber}`;
-                inv.uniqueKey = uniqueKey;
+            const totalInvs = invs.length;
+            const CHUNK_SIZE = 250;
 
-                if (invoiceKeys.has(uniqueKey)) {
-                    duplicateFiles.push({
-                        fileName: inv.fileName,
-                        relativePath: inv.relativePath,
-                        reason: `Trùng với hóa đơn số ${inv.number} - Ký hiệu ${inv.series} của MST ${inv.sellerTax}`,
-                        uniqueKey: uniqueKey
-                    });
-                } else {
-                    if (inv.sellerTax && inv.number) {
-                        invoiceKeys.add(uniqueKey);
+            for (let start = 0; start < totalInvs; start += CHUNK_SIZE) {
+                const end = Math.min(start + CHUNK_SIZE, totalInvs);
+                for (let i = start; i < end; i++) {
+                    const inv = invs[i];
+                    if (inv.rootFolder && inv.rootFolder !== 'ThuMucHoaDon') {
+                        lastAutoRootFolder = inv.rootFolder;
+                        try { localStorage.setItem('XML_AUTO_ROOT_FOLDER', inv.rootFolder); } catch (e) {}
                     }
-                    if (inv.items) {
-                        for (let j = 0; j < inv.items.length; j++) {
-                            inv.items[j].invoiceKey = uniqueKey;
-                            inv.items[j].itemIdxInInvoice = j;
-                            masterItems.push(inv.items[j]);
+                    const normNumber = (inv.number || '').replace(/\s+/g, '').replace(/^0+/, '') || '0';
+                    const uniqueKey = `${inv.sellerTax || 'UNKNOWN'}_${inv.series || 'NOSERIES'}_${normNumber}`;
+                    inv.uniqueKey = uniqueKey;
+
+                    if (invoiceKeys.has(uniqueKey)) {
+                        duplicateFiles.push({
+                            fileName: inv.fileName,
+                            relativePath: inv.relativePath,
+                            reason: `Trùng với hóa đơn số ${inv.number} - Ký hiệu ${inv.series} của MST ${inv.sellerTax}`,
+                            uniqueKey: uniqueKey
+                        });
+                    } else {
+                        if (inv.sellerTax && inv.number) {
+                            invoiceKeys.add(uniqueKey);
                         }
+                        if (inv.items) {
+                            for (let j = 0; j < inv.items.length; j++) {
+                                inv.items[j].invoiceKey = uniqueKey;
+                                inv.items[j].itemIdxInInvoice = j;
+                                masterItems.push(inv.items[j]);
+                            }
+                        }
+                        masterInvoices.push(inv);
                     }
-                    masterInvoices.push(inv);
+                }
+                if (totalInvs > CHUNK_SIZE) {
+                    updateLoadingProgress(end, totalInvs);
+                    await new Promise(resolve => setTimeout(resolve, 0));
                 }
             }
 

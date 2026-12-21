@@ -4,12 +4,14 @@ use serde::Deserialize;
 use std::env;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{mpsc, Arc};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::thread;
 use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
-    event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
+    event_loop::{ControlFlow, EventLoopBuilder},
     window::WindowBuilder,
 };
 use tiny_http::{Header, Method, Response, Server};
@@ -18,6 +20,8 @@ use wry::{DragDropEvent, WebContext, WebViewBuilder};
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const INDEX_HTML: &str = include_str!("../../index.html");
 const PREFERRED_PORT: u16 = 47823;
+
+static PICKER_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 /// Mapping of external CDN URLs used by index.html to local offline vendor paths inside AppImage.
 const VENDOR_REPLACEMENTS: &[(&str, &str)] = &[
@@ -72,13 +76,332 @@ const VENDOR_REPLACEMENTS: &[(&str, &str)] = &[
 enum UserEvent {
     DroppedPaths(Vec<PathBuf>),
     DownloadFinished(String),
-    PickFolder(mpsc::Sender<Option<PathBuf>>),
-    PickFiles(mpsc::Sender<Option<Vec<PathBuf>>>),
 }
 
 #[derive(Deserialize)]
 struct ParsePathsRequest {
     paths: Vec<String>,
+}
+
+enum PickerResult {
+    Selected(Vec<String>),
+    Cancelled,
+    Unavailable,
+}
+
+struct PickerGuard;
+
+impl PickerGuard {
+    fn try_acquire() -> Option<Self> {
+        if PICKER_ACTIVE
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
+            Some(Self)
+        } else {
+            None
+        }
+    }
+}
+
+impl Drop for PickerGuard {
+    fn drop(&mut self) {
+        PICKER_ACTIVE.store(false, Ordering::SeqCst);
+    }
+}
+
+fn command_exists(name: &str) -> bool {
+    if let Some(paths) = env::var_os("PATH") {
+        for dir in env::split_paths(&paths) {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn parse_newline_paths(stdout: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(stdout)
+        .lines()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .map(|l| l.to_string())
+        .collect()
+}
+
+/// Runs native Linux folder chooser strictly out-of-process so the tao/WebKitGTK main loop
+/// NEVER blocks or triggers "Not Responding" on Zorin OS 18 / Ubuntu 24.04 (even with custom
+/// file managers like OpenXplorer or slow XDG portals).
+fn pick_folders_out_of_process() -> PickerResult {
+    // 1. Zenity (pre-installed on Zorin OS 18 & Ubuntu 24.04).
+    // GTK_USE_PORTAL=0 opens GTK's direct native folder chooser instantly without hanging on third-party portals.
+    if command_exists("zenity") {
+        let out = Command::new("zenity")
+            .env("GTK_USE_PORTAL", "0")
+            .env_remove("GDK_BACKEND")
+            .args([
+                "--file-selection",
+                "--directory",
+                "--multiple",
+                "--separator=\n",
+                "--title=Chọn thư mục chứa hóa đơn XML TT78/NĐ123",
+            ])
+            .output();
+        if let Ok(o) = out {
+            match o.status.code() {
+                Some(0) => {
+                    let paths = parse_newline_paths(&o.stdout);
+                    if !paths.is_empty() {
+                        return PickerResult::Selected(paths);
+                    }
+                    return PickerResult::Cancelled;
+                }
+                Some(1) | Some(5) => return PickerResult::Cancelled,
+                _ => {}
+            }
+        }
+    }
+
+    // 2. KDialog (KDE Plasma / Qt desktops)
+    if command_exists("kdialog") {
+        let start_dir = env::var("HOME").unwrap_or_else(|_| ".".to_string());
+        let out = Command::new("kdialog")
+            .env_remove("GDK_BACKEND")
+            .args([
+                "--getexistingdirectory",
+                &start_dir,
+                "--title",
+                "Chọn thư mục chứa hóa đơn XML TT78/NĐ123",
+            ])
+            .output();
+        if let Ok(o) = out {
+            match o.status.code() {
+                Some(0) => {
+                    let paths = parse_newline_paths(&o.stdout);
+                    if !paths.is_empty() {
+                        return PickerResult::Selected(paths);
+                    }
+                    return PickerResult::Cancelled;
+                }
+                Some(1) => return PickerResult::Cancelled,
+                _ => {}
+            }
+        }
+    }
+
+    // 3. YAD (lightweight GTK desktops)
+    if command_exists("yad") {
+        let out = Command::new("yad")
+            .env("GTK_USE_PORTAL", "0")
+            .env_remove("GDK_BACKEND")
+            .args([
+                "--file",
+                "--directory",
+                "--multiple",
+                "--separator=\n",
+                "--title=Chọn thư mục chứa hóa đơn XML TT78/NĐ123",
+            ])
+            .output();
+        if let Ok(o) = out {
+            match o.status.code() {
+                Some(0) => {
+                    let paths = parse_newline_paths(&o.stdout);
+                    if !paths.is_empty() {
+                        return PickerResult::Selected(paths);
+                    }
+                    return PickerResult::Cancelled;
+                }
+                Some(1) | Some(252) => return PickerResult::Cancelled,
+                _ => {}
+            }
+        }
+    }
+
+    // 4. Isolated Python3 GTK3 helper subprocess (completely outside app's GTK event loop)
+    if command_exists("python3") {
+        let py = r#"
+import sys
+try:
+    import gi
+    gi.require_version('Gtk', '3.0')
+    from gi.repository import Gtk
+    dlg = Gtk.FileChooserDialog(
+        title='Chọn thư mục chứa hóa đơn XML TT78/NĐ123',
+        action=Gtk.FileChooserAction.SELECT_FOLDER,
+    )
+    dlg.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL, Gtk.STOCK_OPEN, Gtk.ResponseType.OK)
+    dlg.set_select_multiple(True)
+    resp = dlg.run()
+    if resp == Gtk.ResponseType.OK:
+        for p in dlg.get_filenames():
+            print(p)
+        dlg.destroy()
+        sys.exit(0)
+    dlg.destroy()
+    sys.exit(1)
+except Exception:
+    sys.exit(2)
+"#;
+        if let Ok(o) = Command::new("python3")
+            .env("GTK_USE_PORTAL", "0")
+            .env_remove("GDK_BACKEND")
+            .args(["-c", py])
+            .output()
+        {
+            match o.status.code() {
+                Some(0) => {
+                    let paths = parse_newline_paths(&o.stdout);
+                    if !paths.is_empty() {
+                        return PickerResult::Selected(paths);
+                    }
+                    return PickerResult::Cancelled;
+                }
+                Some(1) => return PickerResult::Cancelled,
+                _ => {}
+            }
+        }
+    }
+
+    PickerResult::Unavailable
+}
+
+fn pick_files_out_of_process() -> PickerResult {
+    if command_exists("zenity") {
+        let out = Command::new("zenity")
+            .env("GTK_USE_PORTAL", "0")
+            .env_remove("GDK_BACKEND")
+            .args([
+                "--file-selection",
+                "--multiple",
+                "--separator=\n",
+                "--title=Chọn file hóa đơn XML hoặc ZIP",
+                "--file-filter=Hóa đơn XML / ZIP | *.xml *.XML *.zip *.ZIP",
+                "--file-filter=Tất cả file | *",
+            ])
+            .output();
+        if let Ok(o) = out {
+            match o.status.code() {
+                Some(0) => {
+                    let paths = parse_newline_paths(&o.stdout);
+                    if !paths.is_empty() {
+                        return PickerResult::Selected(paths);
+                    }
+                    return PickerResult::Cancelled;
+                }
+                Some(1) | Some(5) => return PickerResult::Cancelled,
+                _ => {}
+            }
+        }
+    }
+
+    if command_exists("kdialog") {
+        let start_dir = env::var("HOME").unwrap_or_else(|_| ".".to_string());
+        let out = Command::new("kdialog")
+            .env_remove("GDK_BACKEND")
+            .args([
+                "--getopenfilename",
+                &start_dir,
+                "*.xml *.XML *.zip *.ZIP|Hóa đơn XML / ZIP",
+                "--multiple",
+                "--separate-output",
+                "--title",
+                "Chọn file hóa đơn XML hoặc ZIP",
+            ])
+            .output();
+        if let Ok(o) = out {
+            match o.status.code() {
+                Some(0) => {
+                    let paths = parse_newline_paths(&o.stdout);
+                    if !paths.is_empty() {
+                        return PickerResult::Selected(paths);
+                    }
+                    return PickerResult::Cancelled;
+                }
+                Some(1) => return PickerResult::Cancelled,
+                _ => {}
+            }
+        }
+    }
+
+    if command_exists("yad") {
+        let out = Command::new("yad")
+            .env("GTK_USE_PORTAL", "0")
+            .env_remove("GDK_BACKEND")
+            .args([
+                "--file",
+                "--multiple",
+                "--separator=\n",
+                "--title=Chọn file hóa đơn XML hoặc ZIP",
+                "--file-filter=Hóa đơn XML / ZIP | *.xml *.XML *.zip *.ZIP",
+            ])
+            .output();
+        if let Ok(o) = out {
+            match o.status.code() {
+                Some(0) => {
+                    let paths = parse_newline_paths(&o.stdout);
+                    if !paths.is_empty() {
+                        return PickerResult::Selected(paths);
+                    }
+                    return PickerResult::Cancelled;
+                }
+                Some(1) | Some(252) => return PickerResult::Cancelled,
+                _ => {}
+            }
+        }
+    }
+
+    if command_exists("python3") {
+        let py = r#"
+import sys
+try:
+    import gi
+    gi.require_version('Gtk', '3.0')
+    from gi.repository import Gtk
+    dlg = Gtk.FileChooserDialog(
+        title='Chọn file hóa đơn XML hoặc ZIP',
+        action=Gtk.FileChooserAction.OPEN,
+    )
+    dlg.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL, Gtk.STOCK_OPEN, Gtk.ResponseType.OK)
+    dlg.set_select_multiple(True)
+    flt = Gtk.FileFilter()
+    flt.set_name('Hóa đơn XML / ZIP')
+    for pat in ('*.xml', '*.XML', '*.zip', '*.ZIP'):
+        flt.add_pattern(pat)
+    dlg.add_filter(flt)
+    resp = dlg.run()
+    if resp == Gtk.ResponseType.OK:
+        for p in dlg.get_filenames():
+            print(p)
+        dlg.destroy()
+        sys.exit(0)
+    dlg.destroy()
+    sys.exit(1)
+except Exception:
+    sys.exit(2)
+"#;
+        if let Ok(o) = Command::new("python3")
+            .env("GTK_USE_PORTAL", "0")
+            .env_remove("GDK_BACKEND")
+            .args(["-c", py])
+            .output()
+        {
+            match o.status.code() {
+                Some(0) => {
+                    let paths = parse_newline_paths(&o.stdout);
+                    if !paths.is_empty() {
+                        return PickerResult::Selected(paths);
+                    }
+                    return PickerResult::Cancelled;
+                }
+                Some(1) => return PickerResult::Cancelled,
+                _ => {}
+            }
+        }
+    }
+
+    PickerResult::Unavailable
 }
 
 fn resolve_vendor_dir() -> Option<PathBuf> {
@@ -250,7 +573,7 @@ fn install_desktop_shortcut() -> Result<(), String> {
          Type=Application\n\
          Name=Trình Bóc Tách Hóa Đơn XML TT78\n\
          GenericName=Vietnamese Electronic Invoice Parser\n\
-         Comment=Phần mềm bóc tách hóa đơn điện tử XML TT78/NĐ123 (Native Rust Ubuntu 24.04)\n\
+         Comment=Phần mềm bóc tách hóa đơn điện tử XML TT78/NĐ123 (Native Rust Ubuntu 24.04 / Zorin 18)\n\
          Exec=\"{}\" %F\n\
          Icon=xml-invoice-parser-rust\n\
          Terminal=false\n\
@@ -262,7 +585,7 @@ fn install_desktop_shortcut() -> Result<(), String> {
     let desktop_path = apps_dir.join("xml-invoice-parser-rust.desktop");
     fs::write(&desktop_path, desktop_entry).map_err(|e| e.to_string())?;
     println!(
-        "✅ Đã cài lối tắt vào menu Ubuntu Applications: {}",
+        "✅ Đã cài lối tắt vào menu Applications: {}",
         desktop_path.display()
     );
     Ok(())
@@ -271,7 +594,6 @@ fn install_desktop_shortcut() -> Result<(), String> {
 fn start_embedded_rust_server(
     initial_paths: Vec<String>,
     vendor_dir: Option<PathBuf>,
-    ui_proxy: EventLoopProxy<UserEvent>,
 ) -> Result<u16, String> {
     let server = Server::http(format!("127.0.0.1:{}", PREFERRED_PORT))
         .or_else(|_| Server::http("127.0.0.1:0"))
@@ -295,7 +617,6 @@ fn start_embedded_rust_server(
             let initial_paths_clone = Arc::clone(&initial_paths_arc);
             let html_clone = Arc::clone(&rendered_html_arc);
             let vendor_clone = Arc::clone(&vendor_dir_arc);
-            let proxy_clone = ui_proxy.clone();
 
             thread::spawn(move || match (method, url_path.as_str()) {
                 (Method::Get, "/") | (Method::Get, "/index.html") => {
@@ -349,40 +670,46 @@ fn start_embedded_rust_server(
                     respond_json(request, 200, body);
                 }
                 (Method::Post, "/api/rust/pick-folder") => {
-                    let (tx, rx) = mpsc::channel();
-                    let picked = if proxy_clone.send_event(UserEvent::PickFolder(tx)).is_ok() {
-                        rx.recv().ok().flatten()
-                    } else {
-                        None
+                    let Some(_guard) = PickerGuard::try_acquire() else {
+                        respond_json(request, 200, r#"{"busy":true}"#.to_string());
+                        return;
                     };
-                    match picked {
-                        Some(folder) => {
-                            let scan = parser::scan_paths_parallel(&[folder]);
-                            let body =
-                                serde_json::to_string(&scan).unwrap_or_else(|_| "{}".to_string());
+                    match pick_folders_out_of_process() {
+                        PickerResult::Selected(paths) => {
+                            let body = serde_json::json!({ "paths": paths }).to_string();
                             respond_json(request, 200, body);
                         }
-                        None => {
+                        PickerResult::Cancelled => {
                             respond_json(request, 200, r#"{"cancelled":true}"#.to_string());
+                        }
+                        PickerResult::Unavailable => {
+                            respond_json(
+                                request,
+                                200,
+                                r#"{"fallbackToWebInput":true}"#.to_string(),
+                            );
                         }
                     }
                 }
                 (Method::Post, "/api/rust/pick-files") => {
-                    let (tx, rx) = mpsc::channel();
-                    let picked = if proxy_clone.send_event(UserEvent::PickFiles(tx)).is_ok() {
-                        rx.recv().ok().flatten()
-                    } else {
-                        None
+                    let Some(_guard) = PickerGuard::try_acquire() else {
+                        respond_json(request, 200, r#"{"busy":true}"#.to_string());
+                        return;
                     };
-                    match picked {
-                        Some(files) if !files.is_empty() => {
-                            let scan = parser::scan_paths_parallel(&files);
-                            let body =
-                                serde_json::to_string(&scan).unwrap_or_else(|_| "{}".to_string());
+                    match pick_files_out_of_process() {
+                        PickerResult::Selected(paths) => {
+                            let body = serde_json::json!({ "paths": paths }).to_string();
                             respond_json(request, 200, body);
                         }
-                        _ => {
+                        PickerResult::Cancelled => {
                             respond_json(request, 200, r#"{"cancelled":true}"#.to_string());
+                        }
+                        PickerResult::Unavailable => {
+                            respond_json(
+                                request,
+                                200,
+                                r#"{"fallbackToWebInput":true}"#.to_string(),
+                            );
                         }
                     }
                 }
@@ -486,10 +813,10 @@ fn main() {
 
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "xml-invoice-parser-rust {} — Trình Bóc Tách Hóa Đơn Điện Tử XML TT78/NĐ123 (Ubuntu 24.04 Native Rust • Offline UI)\n\n\
+            "xml-invoice-parser-rust {} — Trình Bóc Tách Hóa Đơn Điện Tử XML TT78/NĐ123 (Ubuntu 24.04 / Zorin 18 Native Rust • Offline UI)\n\n\
              Cách dùng:\n  \
              xml-invoice-parser-rust [THƯ_MỤC_HOẶC_FILE_XML_ZIP...]\n  \
-             xml-invoice-parser-rust --install-desktop   Cài lối tắt vào menu Ubuntu Applications\n  \
+             xml-invoice-parser-rust --install-desktop   Cài lối tắt vào menu Applications\n  \
              xml-invoice-parser-rust --version\n  \
              xml-invoice-parser-rust --self-test\n  \
              xml-invoice-parser-rust --check-offline",
@@ -500,7 +827,7 @@ fn main() {
 
     if args.iter().any(|a| a == "--version" || a == "-V") {
         println!(
-            "xml-invoice-parser-rust {} (Ubuntu 24.04 Native Linux Desktop • Offline Chrome-Identical UI + Rayon SIMD)",
+            "xml-invoice-parser-rust {} (Ubuntu 24.04 / Zorin 18 Native Desktop • Offline Chrome-Identical UI + Non-Blocking Picker + Rayon SIMD)",
             APP_VERSION
         );
         return;
@@ -552,11 +879,10 @@ fn main() {
 
     let vendor_dir = resolve_vendor_dir();
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
-    let proxy_server = event_loop.create_proxy();
     let proxy_drop = event_loop.create_proxy();
     let proxy_dl = event_loop.create_proxy();
 
-    let port = match start_embedded_rust_server(initial_paths, vendor_dir, proxy_server) {
+    let port = match start_embedded_rust_server(initial_paths, vendor_dir) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("ERROR: {}", e);
@@ -672,19 +998,6 @@ fn main() {
                     let js = format!("typeof showToast === 'function' && showToast({});", json_msg);
                     let _ = webview.evaluate_script(&js);
                 }
-            }
-            Event::UserEvent(UserEvent::PickFolder(tx)) => {
-                let picked = rfd::FileDialog::new()
-                    .set_title("Chọn thư mục chứa hóa đơn XML TT78/NĐ123")
-                    .pick_folder();
-                let _ = tx.send(picked);
-            }
-            Event::UserEvent(UserEvent::PickFiles(tx)) => {
-                let picked = rfd::FileDialog::new()
-                    .set_title("Chọn file hóa đơn XML hoặc ZIP")
-                    .add_filter("Hóa đơn XML / ZIP", &["xml", "XML", "zip", "ZIP"])
-                    .pick_files();
-                let _ = tx.send(picked);
             }
             _ => {}
         }
