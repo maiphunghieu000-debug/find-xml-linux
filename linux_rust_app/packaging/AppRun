@@ -1,0 +1,124 @@
+#!/bin/sh
+# Self-healing AppRun launcher for XML Invoice Parser TT78/ND123 (Ubuntu 24.04 Native Rust + WebKitGTK 4.1)
+# Fixes WebKitGTK DMABUF/Wayland/NVIDIA blank-screen issues automatically and logs launch diagnostics.
+
+HERE="$(dirname "$(readlink -f "$0")")"
+BIN="${HERE}/usr/bin/xml-invoice-parser-rust"
+export APPDIR="${HERE}"
+export PATH="${HERE}/usr/bin:${PATH}"
+
+# Pass non-GUI CLI flags straight through
+case "${1:-}" in
+  --version|-V|--self-test|--check-offline|--install-desktop|--help|-h)
+    exec "${BIN}" "$@"
+    ;;
+esac
+
+CACHE_DIR="${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}/xml-invoice-parser-rust"
+if mkdir -p "${CACHE_DIR}" 2>/dev/null; then
+  LOG_FILE="${CACHE_DIR}/launch.log"
+else
+  LOG_FILE="/tmp/xml-invoice-parser-rust-launch.log"
+fi
+
+{
+  echo "=== XML Invoice Parser Rust Desktop Launch ($(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo 'now')) ==="
+  echo "APPDIR=${HERE}"
+  echo "DISPLAY=${DISPLAY:-<unset>} WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-<unset>} XDG_SESSION_TYPE=${XDG_SESSION_TYPE:-<unset>}"
+} > "${LOG_FILE}" 2>/dev/null || true
+
+# Verify system WebKitGTK 4.1 runtime is present on Ubuntu 24.04+
+if command -v ldd >/dev/null 2>&1; then
+  MISSING_LIBS="$(ldd "${BIN}" 2>/dev/null | grep 'not found' || true)"
+  if [ -n "${MISSING_LIBS}" ]; then
+    echo "Missing runtime libraries:" >> "${LOG_FILE}" 2>/dev/null || true
+    echo "${MISSING_LIBS}" >> "${LOG_FILE}" 2>/dev/null || true
+    MSG="Thiếu thư viện WebKitGTK 4.1 trên hệ thống Ubuntu/Linux.\n\nHãy chạy lệnh sau trong Terminal rồi mở lại:\n  Ubuntu 24.04 / Debian: sudo apt update && sudo apt install -y libwebkit2gtk-4.1-0 libgtk-3-0\n\nChi tiết:\n${MISSING_LIBS}"
+    echo "${MSG}" >&2
+    if [ "${CI:-}" != "true" ] && [ "${XML_PARSER_NO_DIALOG:-0}" != "1" ]; then
+      if command -v zenity >/dev/null 2>&1; then
+        zenity --error --title="XML Invoice Parser — Thiếu thư viện" --text="$(printf '%b' "${MSG}")" --width=540 2>/dev/null || true
+      elif command -v kdialog >/dev/null 2>&1; then
+        kdialog --title "XML Invoice Parser — Thiếu thư viện" --error "$(printf '%b' "${MSG}")" 2>/dev/null || true
+      fi
+    fi
+    exit 127
+  fi
+fi
+
+# Prevent NVIDIA / Wayland / VM WebKitGTK DMABUF white-screen crashes on Ubuntu 24.04
+export WEBKIT_DISABLE_DMABUF_RENDERER="${WEBKIT_DISABLE_DMABUF_RENDERER:-1}"
+
+launch_gui() {
+  LABEL="$1"
+  GDK_VAL="$2"
+  NO_COMP="$3"
+  shift 3
+
+  echo "--- Attempt: ${LABEL} (GDK_BACKEND=${GDK_VAL:-auto}, NO_COMPOSITING=${NO_COMP}) ---" >> "${LOG_FILE}" 2>/dev/null || true
+  START_TS="$(date +%s 2>/dev/null || echo 0)"
+
+  if [ "${NO_COMP}" = "1" ]; then
+    if [ -n "${GDK_VAL}" ]; then
+      GDK_BACKEND="${GDK_VAL}" WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe "${BIN}" "$@" 2>>"${LOG_FILE}"
+    else
+      WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe "${BIN}" "$@" 2>>"${LOG_FILE}"
+    fi
+  else
+    if [ -n "${GDK_VAL}" ]; then
+      GDK_BACKEND="${GDK_VAL}" "${BIN}" "$@" 2>>"${LOG_FILE}"
+    else
+      "${BIN}" "$@" 2>>"${LOG_FILE}"
+    fi
+  fi
+  EXIT_CODE=$?
+  END_TS="$(date +%s 2>/dev/null || echo 0)"
+  ELAPSED=$((END_TS - START_TS))
+  echo "Exit code: ${EXIT_CODE} (elapsed: ${ELAPSED}s)" >> "${LOG_FILE}" 2>/dev/null || true
+  return "${EXIT_CODE}"
+}
+
+PRIMARY_GDK=""
+if [ -n "${DISPLAY:-}" ]; then
+  PRIMARY_GDK="x11"
+elif [ -n "${WAYLAND_DISPLAY:-}" ]; then
+  PRIMARY_GDK="wayland"
+fi
+
+launch_gui "primary" "${PRIMARY_GDK}" "0" "$@"
+RC=$?
+if [ "${RC}" -eq 0 ]; then
+  exit 0
+fi
+
+if [ "${ELAPSED:-0}" -lt 8 ]; then
+  launch_gui "software-compositing" "${PRIMARY_GDK}" "1" "$@"
+  RC=$?
+  if [ "${RC}" -eq 0 ]; then
+    exit 0
+  fi
+fi
+
+if [ "${ELAPSED:-0}" -lt 8 ] && [ -n "${WAYLAND_DISPLAY:-}" ] && [ "${PRIMARY_GDK}" = "x11" ]; then
+  launch_gui "wayland-software" "wayland" "1" "$@"
+  RC=$?
+  if [ "${RC}" -eq 0 ]; then
+    exit 0
+  fi
+fi
+
+ERR_TAIL="$(tail -n 20 "${LOG_FILE}" 2>/dev/null || echo 'Không đọc được file log khởi động.')"
+MSG="Không thể khởi chạy XML Invoice Parser (Ubuntu 24.04 Rust AppImage).\n\nChi tiết log (${LOG_FILE}):\n${ERR_TAIL}"
+echo "${MSG}" >&2
+
+if [ "${CI:-}" != "true" ] && [ "${XML_PARSER_NO_DIALOG:-0}" != "1" ]; then
+  if [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
+    if command -v zenity >/dev/null 2>&1; then
+      zenity --error --title="XML Invoice Parser — Lỗi khởi động" --text="$(printf '%b' "${MSG}")" --width=540 2>/dev/null || true
+    elif command -v kdialog >/dev/null 2>&1; then
+      kdialog --title "XML Invoice Parser — Lỗi khởi động" --error "$(printf '%b' "${MSG}")" 2>/dev/null || true
+    fi
+  fi
+fi
+
+exit "${RC}"

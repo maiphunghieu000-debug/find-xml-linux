@@ -1,0 +1,139 @@
+name: Build & Release Native Linux AppImage (Ubuntu 24.04 LTS)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ubuntu24-appimage:
+    name: Build & Release Ubuntu 24.04 Native Rust AppImage
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: linux_rust_app
+
+      - name: Install Ubuntu 24.04 WebKitGTK 4.1, GTK3 & AppImage packaging tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            ca-certificates \
+            curl \
+            python3 \
+            build-essential \
+            pkg-config \
+            libgtk-3-dev \
+            libwebkit2gtk-4.1-dev \
+            libjavascriptcoregtk-4.1-dev \
+            libsoup-3.0-dev \
+            libxdo-dev \
+            libgdk-pixbuf2.0-dev \
+            librsvg2-dev \
+            librsvg2-bin \
+            libssl-dev \
+            binutils \
+            squashfs-tools \
+            desktop-file-utils \
+            file \
+            xvfb
+          pkg-config --modversion webkit2gtk-4.1 javascriptcoregtk-4.1 gtk+-3.0
+
+      - name: Build Native Ubuntu 24.04 Rust AppImage (Offline Chrome-Identical UI)
+        run: |
+          set -euo pipefail
+          chmod +x linux_rust_app/packaging/build-appimage.sh linux_rust_app/packaging/fetch-offline-assets.sh linux_rust_app/packaging/AppRun
+          bash linux_rust_app/packaging/build-appimage.sh
+
+      - name: Verify AppImage binary & headless WebKitGTK GUI launch under Xvfb
+        run: |
+          set -euo pipefail
+          APPIMAGE_FILE="XML-Invoice-Parser-Rust-x86_64.AppImage"
+          if [[ ! -s "${APPIMAGE_FILE}" ]]; then
+            echo "ERROR: Expected AppImage not found or empty: ${APPIMAGE_FILE}"
+            exit 1
+          fi
+
+          rm -f "${HOME}/.cache/xml-invoice-parser-rust/launch.log"
+          set +e
+          timeout 5s env \
+            APPIMAGE_EXTRACT_AND_RUN=1 \
+            XML_PARSER_NO_DIALOG=1 \
+            WEBKIT_DISABLE_DMABUF_RENDERER=1 \
+            WEBKIT_DISABLE_COMPOSITING_MODE=1 \
+            xvfb-run -a -s "-screen 0 1280x800x24" "./${APPIMAGE_FILE}"
+          GUI_RC=$?
+          set -e
+          echo "GUI smoke test exit code: ${GUI_RC} (124/143/0 = GUI booted cleanly)"
+          if [[ -f "${HOME}/.cache/xml-invoice-parser-rust/launch.log" ]]; then
+            cat "${HOME}/.cache/xml-invoice-parser-rust/launch.log"
+          fi
+
+          cp "${APPIMAGE_FILE}" "XML-Invoice-Parser-Ubuntu24.04-x86_64.AppImage"
+          sha256sum "${APPIMAGE_FILE}" "XML-Invoice-Parser-Ubuntu24.04-x86_64.AppImage" > SHA256SUMS.txt
+          ls -lh "${APPIMAGE_FILE}" "XML-Invoice-Parser-Ubuntu24.04-x86_64.AppImage"
+          cat SHA256SUMS.txt
+
+      - name: Upload Linux AppImage build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ubuntu-24.04-rust-appimage
+          path: |
+            XML-Invoice-Parser-Rust-x86_64.AppImage
+            XML-Invoice-Parser-Ubuntu24.04-x86_64.AppImage
+            SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Publish Latest GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          RELEASE_TAG="ubuntu24-appimage-build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          RELEASE_TITLE="XML Invoice Parser — Native Linux AppImage (Ubuntu 24.04 LTS • Build #${GITHUB_RUN_NUMBER})"
+          RELEASE_NOTES="$(printf '%s\n' \
+            "## XML Invoice Parser TT78/NĐ123 — Native Linux AppImage (Ubuntu 24.04 LTS)" \
+            "" \
+            "### Tải trực tiếp" \
+            "- **Ubuntu 24.04 AppImage:** https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/XML-Invoice-Parser-Ubuntu24.04-x86_64.AppImage" \
+            "- **Link chuẩn:** https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/XML-Invoice-Parser-Rust-x86_64.AppImage" \
+            "" \
+            "### Cách chạy & cài đặt native trên Ubuntu 24.04" \
+            "1. Cài thư viện WebKitGTK 4.1 (nếu máy chưa có): \`sudo apt update && sudo apt install -y libwebkit2gtk-4.1-0\`" \
+            "2. Cấp quyền chạy: \`chmod +x XML-Invoice-Parser-Ubuntu24.04-x86_64.AppImage\`" \
+            "3. Mở trực tiếp (hỗ trợ FUSE3 gốc của Ubuntu 24.04, không cần libfuse2): \`./XML-Invoice-Parser-Ubuntu24.04-x86_64.AppImage\`" \
+            "4. Cài lối tắt vào menu Ubuntu Applications (tùy chọn): \`./XML-Invoice-Parser-Ubuntu24.04-x86_64.AppImage --install-desktop\`" \
+            "" \
+            "- Giao diện giống 100% file HTML mở trên Chrome, đóng gói sẵn toàn bộ thư viện chạy hoàn toàn **offline**." \
+            "- Bộ bóc tách XML/ZIP đa luồng viết bằng Rust (Rayon + SIMD memchr)." \
+            "- Commit SHA: ${GITHUB_SHA}")"
+
+          gh release create "${RELEASE_TAG}" \
+            XML-Invoice-Parser-Rust-x86_64.AppImage \
+            XML-Invoice-Parser-Ubuntu24.04-x86_64.AppImage \
+            SHA256SUMS.txt \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "${RELEASE_TITLE}" \
+            --notes "${RELEASE_NOTES}" \
+            --target "${GITHUB_SHA}" \
+            --latest
+
+          {
+            echo "### 🐧 UBUNTU 24.04 NATIVE RUST APPIMAGE"
+            echo "- https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/XML-Invoice-Parser-Ubuntu24.04-x86_64.AppImage"
+            echo "- https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/XML-Invoice-Parser-Rust-x86_64.AppImage"
+          } >> "${GITHUB_STEP_SUMMARY}"

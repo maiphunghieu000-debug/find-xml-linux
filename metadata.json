@@ -1,0 +1,6 @@
+{
+  "name": "Trình Bóc Tách Hóa Đơn Điện Tử XML (TT78/NĐ123)",
+  "description": "Ứng dụng bóc tách hóa đơn điện tử XML chuẩn Thông tư 78/Nghị định 123, chống trùng lặp, tùy biến cột xuất Excel kéo thả và bảng tính trực tiếp tích hợp công thức",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

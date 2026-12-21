@@ -1,0 +1,7 @@
+*.sh text eol=lf
+AppRun text eol=lf
+*.desktop text eol=lf
+index.html linguist-vendored
+Index.html linguist-vendored
+Sidebar.html linguist-vendored
+Code.gs linguist-vendored

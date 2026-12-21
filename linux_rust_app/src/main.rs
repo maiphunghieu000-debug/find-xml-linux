@@ -1,0 +1,693 @@
+mod parser;
+
+use serde::Deserialize;
+use std::env;
+use std::fs;
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{mpsc, Arc};
+use std::thread;
+use tao::{
+    dpi::LogicalSize,
+    event::{Event, WindowEvent},
+    event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
+    window::WindowBuilder,
+};
+use tiny_http::{Header, Method, Response, Server};
+use wry::{DragDropEvent, WebContext, WebViewBuilder};
+
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+const INDEX_HTML: &str = include_str!("../../index.html");
+const PREFERRED_PORT: u16 = 47823;
+
+/// Mapping of external CDN URLs used by index.html to local offline vendor paths inside AppImage.
+const VENDOR_REPLACEMENTS: &[(&str, &str)] = &[
+    (
+        "https://code.jquery.com/jquery-3.6.0.min.js",
+        "jquery-3.6.0.min.js",
+    ),
+    (
+        "https://cdn.jsdelivr.net/npm/luckysheet/dist/plugins/css/pluginsCss.css",
+        "luckysheet/plugins/css/pluginsCss.css",
+    ),
+    (
+        "https://cdn.jsdelivr.net/npm/luckysheet/dist/plugins/plugins.css",
+        "luckysheet/plugins/plugins.css",
+    ),
+    (
+        "https://cdn.jsdelivr.net/npm/luckysheet/dist/css/luckysheet.css",
+        "luckysheet/css/luckysheet.css",
+    ),
+    (
+        "https://cdn.jsdelivr.net/npm/luckysheet/dist/assets/iconfont/iconfont.css",
+        "luckysheet/assets/iconfont/iconfont.css",
+    ),
+    (
+        "https://cdn.jsdelivr.net/npm/luckysheet/dist/plugins/js/plugin.js",
+        "luckysheet/plugins/js/plugin.js",
+    ),
+    (
+        "https://cdn.jsdelivr.net/npm/luckysheet/dist/luckysheet.umd.js",
+        "luckysheet/luckysheet.umd.js",
+    ),
+    (
+        "https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js",
+        "xlsx.full.min.js",
+    ),
+    (
+        "https://cdn.jsdelivr.net/npm/sortablejs@1.15.0/Sortable.min.js",
+        "Sortable.min.js",
+    ),
+    (
+        "https://cdn.jsdelivr.net/npm/lucide@0.344.0/dist/umd/lucide.min.js",
+        "lucide.min.js",
+    ),
+    ("https://cdn.tailwindcss.com", "tailwindcss.js"),
+    (
+        "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Roboto+Mono:wght@400;500;600&display=swap",
+        "fonts.css",
+    ),
+];
+
+#[derive(Debug)]
+enum UserEvent {
+    DroppedPaths(Vec<PathBuf>),
+    DownloadFinished(String),
+    PickFolder(mpsc::Sender<Option<PathBuf>>),
+    PickFiles(mpsc::Sender<Option<Vec<PathBuf>>>),
+}
+
+#[derive(Deserialize)]
+struct ParsePathsRequest {
+    paths: Vec<String>,
+}
+
+fn resolve_vendor_dir() -> Option<PathBuf> {
+    if let Some(explicit) = env::var_os("XML_PARSER_VENDOR_DIR") {
+        let p = PathBuf::from(explicit);
+        if p.is_dir() {
+            return Some(p);
+        }
+    }
+    if let Some(appdir) = env::var_os("APPDIR") {
+        let p = PathBuf::from(appdir).join("usr/share/xml-invoice-parser/vendor");
+        if p.is_dir() {
+            return Some(p);
+        }
+    }
+    if let Ok(exe) = env::current_exe() {
+        if let Some(bin_dir) = exe.parent() {
+            let candidates = [
+                bin_dir.join("../share/xml-invoice-parser/vendor"),
+                bin_dir.join("vendor"),
+            ];
+            for c in candidates {
+                if c.is_dir() {
+                    return Some(c);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn render_html_for_desktop(vendor_dir: Option<&Path>) -> (String, usize) {
+    let Some(vdir) = vendor_dir else {
+        return (INDEX_HTML.to_string(), 0);
+    };
+
+    let mut html = INDEX_HTML.to_string();
+    let mut rewritten = 0usize;
+
+    for &(cdn_url, rel_path) in VENDOR_REPLACEMENTS {
+        let local_file = vdir.join(rel_path);
+        if local_file.is_file() {
+            if let Ok(meta) = fs::metadata(&local_file) {
+                if meta.len() > 0 && html.contains(cdn_url) {
+                    html = html.replace(cdn_url, &format!("/vendor/{}", rel_path));
+                    rewritten += 1;
+                }
+            }
+        }
+    }
+
+    (html, rewritten)
+}
+
+fn sanitize_vendor_subpath(rel: &str) -> Option<PathBuf> {
+    let mut clean = PathBuf::new();
+    for comp in Path::new(rel).components() {
+        match comp {
+            Component::Normal(part) => clean.push(part),
+            Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    if clean.as_os_str().is_empty() {
+        None
+    } else {
+        Some(clean)
+    }
+}
+
+fn content_type_for_path(path: &Path) -> &'static [u8] {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "js" => b"application/javascript; charset=utf-8",
+        "css" => b"text/css; charset=utf-8",
+        "woff2" => b"font/woff2",
+        "woff" => b"font/woff",
+        "ttf" => b"font/ttf",
+        "eot" => b"application/vnd.ms-fontobject",
+        "svg" => b"image/svg+xml",
+        "png" => b"image/png",
+        "gif" => b"image/gif",
+        "ico" => b"image/x-icon",
+        "json" => b"application/json; charset=utf-8",
+        _ => b"application/octet-stream",
+    }
+}
+
+fn resolve_webview_data_dir() -> PathBuf {
+    let base = env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+        .unwrap_or_else(|| PathBuf::from("/tmp"));
+    let dir = base.join("xml-invoice-parser-rust").join("webview");
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
+
+fn resolve_downloads_dir() -> PathBuf {
+    let base = env::var_os("XDG_DOWNLOAD_DIR")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join("Downloads")))
+        .unwrap_or_else(|| PathBuf::from("/tmp"));
+    let _ = fs::create_dir_all(&base);
+    base
+}
+
+fn make_unique_path(dir: &Path, suggested_name: &str) -> PathBuf {
+    let clean_name = Path::new(suggested_name)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("HoaDon_Export.xlsx");
+
+    let candidate = dir.join(clean_name);
+    if !candidate.exists() {
+        return candidate;
+    }
+
+    let stem = Path::new(clean_name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("HoaDon_Export");
+    let ext = Path::new(clean_name)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("");
+
+    for i in 1..10_000 {
+        let next_name = if ext.is_empty() {
+            format!("{} ({})", stem, i)
+        } else {
+            format!("{} ({}).{}", stem, i, ext)
+        };
+        let next = dir.join(next_name);
+        if !next.exists() {
+            return next;
+        }
+    }
+    candidate
+}
+
+fn install_desktop_shortcut() -> Result<(), String> {
+    let appimage_path = env::var("APPIMAGE").map_err(|_| {
+        "Lệnh --install-desktop chỉ chạy khi mở trực tiếp từ file .AppImage.".to_string()
+    })?;
+    let home = env::var_os("HOME")
+        .map(PathBuf::from)
+        .ok_or_else(|| "Không xác định được thư mục HOME.".to_string())?;
+    let apps_dir = home.join(".local/share/applications");
+    let icons_dir = home.join(".local/share/icons/hicolor/256x256/apps");
+    fs::create_dir_all(&apps_dir).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&icons_dir).map_err(|e| e.to_string())?;
+
+    if let Some(appdir) = env::var_os("APPDIR") {
+        let src_icon = PathBuf::from(appdir).join("xml-invoice-parser-rust.png");
+        if src_icon.is_file() {
+            let _ = fs::copy(&src_icon, icons_dir.join("xml-invoice-parser-rust.png"));
+        }
+    }
+
+    let desktop_entry = format!(
+        "[Desktop Entry]\n\
+         Type=Application\n\
+         Name=Trình Bóc Tách Hóa Đơn XML TT78\n\
+         GenericName=Vietnamese Electronic Invoice Parser\n\
+         Comment=Phần mềm bóc tách hóa đơn điện tử XML TT78/NĐ123 (Native Rust Ubuntu 24.04)\n\
+         Exec=\"{}\" %F\n\
+         Icon=xml-invoice-parser-rust\n\
+         Terminal=false\n\
+         Categories=Office;Finance;Utility;\n\
+         MimeType=application/xml;text/xml;application/zip;\n\
+         StartupWMClass=xml-invoice-parser-rust\n",
+        appimage_path
+    );
+    let desktop_path = apps_dir.join("xml-invoice-parser-rust.desktop");
+    fs::write(&desktop_path, desktop_entry).map_err(|e| e.to_string())?;
+    println!(
+        "✅ Đã cài lối tắt vào menu Ubuntu Applications: {}",
+        desktop_path.display()
+    );
+    Ok(())
+}
+
+fn start_embedded_rust_server(
+    initial_paths: Vec<String>,
+    vendor_dir: Option<PathBuf>,
+    ui_proxy: EventLoopProxy<UserEvent>,
+) -> Result<u16, String> {
+    let server = Server::http(format!("127.0.0.1:{}", PREFERRED_PORT))
+        .or_else(|_| Server::http("127.0.0.1:0"))
+        .map_err(|e| format!("Failed to start embedded HTTP server: {}", e))?;
+
+    let port = server
+        .server_addr()
+        .to_ip()
+        .map(|a| a.port())
+        .ok_or_else(|| "Failed to determine embedded server port".to_string())?;
+
+    let (rendered_html, offline_assets_count) = render_html_for_desktop(vendor_dir.as_deref());
+    let rendered_html_arc = Arc::new(rendered_html);
+    let initial_paths_arc = Arc::new(initial_paths);
+    let vendor_dir_arc = Arc::new(vendor_dir);
+
+    thread::spawn(move || {
+        for mut request in server.incoming_requests() {
+            let url_path = request.url().split('?').next().unwrap_or("/").to_string();
+            let method = request.method().clone();
+            let initial_paths_clone = Arc::clone(&initial_paths_arc);
+            let html_clone = Arc::clone(&rendered_html_arc);
+            let vendor_clone = Arc::clone(&vendor_dir_arc);
+            let proxy_clone = ui_proxy.clone();
+
+            thread::spawn(move || match (method, url_path.as_str()) {
+                (Method::Get, "/") | (Method::Get, "/index.html") => {
+                    let header = Header::from_bytes(
+                        &b"Content-Type"[..],
+                        &b"text/html; charset=utf-8"[..],
+                    )
+                    .unwrap();
+                    let resp = Response::from_string(html_clone.as_str()).with_header(header);
+                    let _ = request.respond(resp);
+                }
+                (Method::Get, path) if path.starts_with("/vendor/") => {
+                    let rel = &path["/vendor/".len()..];
+                    if let (Some(vdir), Some(clean_rel)) =
+                        (vendor_clone.as_ref().as_deref(), sanitize_vendor_subpath(rel))
+                    {
+                        let full = vdir.join(clean_rel);
+                        if full.is_file() {
+                            if let Ok(bytes) = fs::read(&full) {
+                                let ct = Header::from_bytes(
+                                    &b"Content-Type"[..],
+                                    content_type_for_path(&full),
+                                )
+                                .unwrap();
+                                let cc = Header::from_bytes(
+                                    &b"Cache-Control"[..],
+                                    &b"public, max-age=86400"[..],
+                                )
+                                .unwrap();
+                                let resp = Response::from_data(bytes)
+                                    .with_header(ct)
+                                    .with_header(cc);
+                                let _ = request.respond(resp);
+                                return;
+                            }
+                        }
+                    }
+                    let resp = Response::from_string("Vendor Asset Not Found").with_status_code(404);
+                    let _ = request.respond(resp);
+                }
+                (Method::Get, "/api/rust/info") => {
+                    let body = serde_json::json!({
+                        "engine": "rust-rayon-simd",
+                        "platform": "ubuntu-24.04-native",
+                        "version": APP_VERSION,
+                        "threads": rayon::current_num_threads(),
+                        "offlineAssets": offline_assets_count,
+                        "initialPaths": *initial_paths_clone,
+                    })
+                    .to_string();
+                    respond_json(request, 200, body);
+                }
+                (Method::Post, "/api/rust/pick-folder") => {
+                    let (tx, rx) = mpsc::channel();
+                    let picked = if proxy_clone.send_event(UserEvent::PickFolder(tx)).is_ok() {
+                        rx.recv().ok().flatten()
+                    } else {
+                        None
+                    };
+                    match picked {
+                        Some(folder) => {
+                            let scan = parser::scan_paths_parallel(&[folder]);
+                            let body =
+                                serde_json::to_string(&scan).unwrap_or_else(|_| "{}".to_string());
+                            respond_json(request, 200, body);
+                        }
+                        None => {
+                            respond_json(request, 200, r#"{"cancelled":true}"#.to_string());
+                        }
+                    }
+                }
+                (Method::Post, "/api/rust/pick-files") => {
+                    let (tx, rx) = mpsc::channel();
+                    let picked = if proxy_clone.send_event(UserEvent::PickFiles(tx)).is_ok() {
+                        rx.recv().ok().flatten()
+                    } else {
+                        None
+                    };
+                    match picked {
+                        Some(files) if !files.is_empty() => {
+                            let scan = parser::scan_paths_parallel(&files);
+                            let body =
+                                serde_json::to_string(&scan).unwrap_or_else(|_| "{}".to_string());
+                            respond_json(request, 200, body);
+                        }
+                        _ => {
+                            respond_json(request, 200, r#"{"cancelled":true}"#.to_string());
+                        }
+                    }
+                }
+                (Method::Post, "/api/rust/parse-paths") => {
+                    let mut body_str = String::new();
+                    let _ = request.as_reader().read_to_string(&mut body_str);
+                    match serde_json::from_str::<ParsePathsRequest>(&body_str) {
+                        Ok(req) => {
+                            let paths: Vec<PathBuf> = req
+                                .paths
+                                .into_iter()
+                                .map(PathBuf::from)
+                                .filter(|p| p.exists())
+                                .collect();
+                            let scan = parser::scan_paths_parallel(&paths);
+                            let body =
+                                serde_json::to_string(&scan).unwrap_or_else(|_| "{}".to_string());
+                            respond_json(request, 200, body);
+                        }
+                        Err(e) => {
+                            respond_json(
+                                request,
+                                400,
+                                serde_json::json!({ "error": format!("Invalid JSON: {}", e) })
+                                    .to_string(),
+                            );
+                        }
+                    }
+                }
+                _ => {
+                    let resp = Response::from_string("Not Found").with_status_code(404);
+                    let _ = request.respond(resp);
+                }
+            });
+        }
+    });
+
+    Ok(port)
+}
+
+fn respond_json(request: tiny_http::Request, status: u16, body: String) {
+    let header = Header::from_bytes(&b"Content-Type"[..], &b"application/json; charset=utf-8"[..])
+        .unwrap();
+    let resp = Response::from_string(body)
+        .with_status_code(status)
+        .with_header(header);
+    let _ = request.respond(resp);
+}
+
+fn check_offline_bundle() -> Result<(), String> {
+    let vdir = resolve_vendor_dir()
+        .ok_or_else(|| "Offline vendor directory not found inside AppDir/AppImage".to_string())?;
+    let required_core = [
+        "jquery-3.6.0.min.js",
+        "tailwindcss.js",
+        "lucide.min.js",
+        "xlsx.full.min.js",
+        "Sortable.min.js",
+        "luckysheet/luckysheet.umd.js",
+        "luckysheet/plugins/js/plugin.js",
+        "luckysheet/css/luckysheet.css",
+        "luckysheet/plugins/plugins.css",
+        "luckysheet/plugins/css/pluginsCss.css",
+        "luckysheet/assets/iconfont/iconfont.css",
+    ];
+    let mut missing = Vec::new();
+    for rel in required_core {
+        let p = vdir.join(rel);
+        let ok = p
+            .is_file()
+            && fs::metadata(&p).map(|m| m.len() > 0).unwrap_or(false);
+        if !ok {
+            missing.push(rel);
+        }
+    }
+    if !missing.is_empty() {
+        return Err(format!("Missing offline vendor assets: {}", missing.join(", ")));
+    }
+    let (html, rewritten) = render_html_for_desktop(Some(&vdir));
+    if rewritten < required_core.len() {
+        return Err(format!(
+            "Expected at least {} offline CDN rewrites, got {}",
+            required_core.len(),
+            rewritten
+        ));
+    }
+    if !html.contains("/vendor/tailwindcss.js") || !html.contains("/vendor/luckysheet/luckysheet.umd.js") {
+        return Err("Rendered offline HTML did not rewrite core CDN URLs".to_string());
+    }
+    println!(
+        "OFFLINE-CHECK PASSED: {} assets bundled in {} ({} CDN links localized)",
+        required_core.len(),
+        vdir.display(),
+        rewritten
+    );
+    Ok(())
+}
+
+fn main() {
+    let args: Vec<String> = env::args().skip(1).collect();
+
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!(
+            "xml-invoice-parser-rust {} — Trình Bóc Tách Hóa Đơn Điện Tử XML TT78/NĐ123 (Ubuntu 24.04 Native Rust • Offline UI)\n\n\
+             Cách dùng:\n  \
+             xml-invoice-parser-rust [THƯ_MỤC_HOẶC_FILE_XML_ZIP...]\n  \
+             xml-invoice-parser-rust --install-desktop   Cài lối tắt vào menu Ubuntu Applications\n  \
+             xml-invoice-parser-rust --version\n  \
+             xml-invoice-parser-rust --self-test\n  \
+             xml-invoice-parser-rust --check-offline",
+            APP_VERSION
+        );
+        return;
+    }
+
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        println!(
+            "xml-invoice-parser-rust {} (Ubuntu 24.04 Native Linux Desktop • Offline Chrome-Identical UI + Rayon SIMD)",
+            APP_VERSION
+        );
+        return;
+    }
+
+    if args.iter().any(|a| a == "--install-desktop") {
+        match install_desktop_shortcut() {
+            Ok(()) => return,
+            Err(e) => {
+                eprintln!("ERROR: {}", e);
+                std::process::exit(1);
+            }
+        }
+    }
+
+    if args.iter().any(|a| a == "--self-test") {
+        match parser::run_self_test() {
+            Ok(()) => {
+                println!(
+                    "SELF-TEST PASSED: XML Invoice Parser Rust v{} ({} Rayon threads, embedded UI {} bytes)",
+                    APP_VERSION,
+                    rayon::current_num_threads(),
+                    INDEX_HTML.len()
+                );
+                return;
+            }
+            Err(e) => {
+                eprintln!("SELF-TEST FAILED: {}", e);
+                std::process::exit(1);
+            }
+        }
+    }
+
+    if args.iter().any(|a| a == "--check-offline") {
+        match check_offline_bundle() {
+            Ok(()) => return,
+            Err(e) => {
+                eprintln!("OFFLINE-CHECK FAILED: {}", e);
+                std::process::exit(1);
+            }
+        }
+    }
+
+    let initial_paths: Vec<String> = args
+        .into_iter()
+        .filter(|a| !a.starts_with('-'))
+        .filter(|p| Path::new(p).exists())
+        .collect();
+
+    let vendor_dir = resolve_vendor_dir();
+    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let proxy_server = event_loop.create_proxy();
+    let proxy_drop = event_loop.create_proxy();
+    let proxy_dl = event_loop.create_proxy();
+
+    let port = match start_embedded_rust_server(initial_paths, vendor_dir, proxy_server) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("ERROR: {}", e);
+            std::process::exit(1);
+        }
+    };
+
+    let app_url = format!("http://127.0.0.1:{}/", port);
+
+    let window = match WindowBuilder::new()
+        .with_title("Trình Bóc Tách Hóa Đơn Điện Tử XML (TT78/NĐ123) — Ubuntu Native")
+        .with_inner_size(LogicalSize::new(1360.0, 860.0))
+        .with_min_inner_size(LogicalSize::new(900.0, 600.0))
+        .build(&event_loop)
+    {
+        Ok(w) => w,
+        Err(e) => {
+            eprintln!("ERROR: Failed to create native Linux window: {}", e);
+            std::process::exit(1);
+        }
+    };
+
+    let data_dir = resolve_webview_data_dir();
+    let mut web_context = WebContext::new(Some(data_dir));
+
+    let builder = WebViewBuilder::new_with_web_context(&mut web_context)
+        .with_initialization_script("window.__LINUX_RUST_DESKTOP__ = true;")
+        .with_url(&app_url)
+        .with_drag_drop_handler(move |event| {
+            if let DragDropEvent::Drop { paths, .. } = event {
+                if !paths.is_empty() {
+                    let _ = proxy_drop.send_event(UserEvent::DroppedPaths(paths));
+                    return true;
+                }
+            }
+            false
+        })
+        .with_download_started_handler(|_url, path| {
+            let downloads_dir = resolve_downloads_dir();
+            let suggested = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("HoaDon_Export.xlsx")
+                .to_string();
+            *path = make_unique_path(&downloads_dir, &suggested);
+            true
+        })
+        .with_download_completed_handler(move |_url, filepath, success| {
+            if success {
+                if let Some(p) = filepath {
+                    let _ = proxy_dl.send_event(UserEvent::DownloadFinished(p.display().to_string()));
+                }
+            }
+        });
+
+    #[cfg(target_os = "linux")]
+    let webview = {
+        use tao::platform::unix::WindowExtUnix;
+        use wry::WebViewBuilderExtUnix;
+        let vbox = match window.default_vbox() {
+            Some(v) => v,
+            None => {
+                eprintln!("ERROR: Failed to get GTK container box from tao window");
+                std::process::exit(1);
+            }
+        };
+        match builder.build_gtk(vbox) {
+            Ok(wv) => wv,
+            Err(e) => {
+                eprintln!("ERROR: Failed to initialize WebKitGTK webview: {}", e);
+                std::process::exit(1);
+            }
+        }
+    };
+
+    #[cfg(not(target_os = "linux"))]
+    let webview = match builder.build(&window) {
+        Ok(wv) => wv,
+        Err(e) => {
+            eprintln!("ERROR: Failed to initialize webview: {}", e);
+            std::process::exit(1);
+        }
+    };
+
+    event_loop.run(move |event, _, control_flow| {
+        let _ = (&window, &web_context);
+        *control_flow = ControlFlow::Wait;
+
+        match event {
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                *control_flow = ControlFlow::Exit;
+            }
+            Event::UserEvent(UserEvent::DroppedPaths(paths)) => {
+                let path_strs: Vec<String> = paths
+                    .into_iter()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect();
+                if let Ok(json_arr) = serde_json::to_string(&path_strs) {
+                    let js = format!(
+                        "window.__rustLoadPaths && window.__rustLoadPaths({});",
+                        json_arr
+                    );
+                    let _ = webview.evaluate_script(&js);
+                }
+            }
+            Event::UserEvent(UserEvent::DownloadFinished(saved_path)) => {
+                if let Ok(json_msg) =
+                    serde_json::to_string(&format!("✅ Đã lưu file: {}", saved_path))
+                {
+                    let js = format!("typeof showToast === 'function' && showToast({});", json_msg);
+                    let _ = webview.evaluate_script(&js);
+                }
+            }
+            Event::UserEvent(UserEvent::PickFolder(tx)) => {
+                let picked = rfd::FileDialog::new()
+                    .set_title("Chọn thư mục chứa hóa đơn XML TT78/NĐ123")
+                    .pick_folder();
+                let _ = tx.send(picked);
+            }
+            Event::UserEvent(UserEvent::PickFiles(tx)) => {
+                let picked = rfd::FileDialog::new()
+                    .set_title("Chọn file hóa đơn XML hoặc ZIP")
+                    .add_filter("Hóa đơn XML / ZIP", &["xml", "XML", "zip", "ZIP"])
+                    .pick_files();
+                let _ = tx.send(picked);
+            }
+            _ => {}
+        }
+    });
+}

@@ -1,0 +1,28 @@
+[package]
+name = "xml-invoice-parser-rust"
+version = "3.2.0"
+edition = "2021"
+description = "Native Linux Rust AppImage optimized for Ubuntu 24.04 LTS (Offline Chrome-Identical UI via WebKitGTK 4.1 + Multi-Threaded Rayon SIMD XML/ZIP Engine)"
+authors = ["XML Invoice Parser TT78/ND123"]
+
+[[bin]]
+name = "xml-invoice-parser-rust"
+path = "src/main.rs"
+
+[dependencies]
+tao = "0.30"
+wry = "0.47"
+tiny_http = "0.12"
+rfd = { version = "0.15", default-features = false, features = ["gtk3"] }
+walkdir = "2.5.0"
+rayon = "1.10.0"
+memchr = "2.7.4"
+zip = { version = "2.2.0", default-features = false, features = ["deflate"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+panic = "abort"
+strip = true

@@ -1,0 +1,2324 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Trình Bóc Tách Hóa Đơn Điện Tử XML (TT78/NĐ123)</title>
+    
+    <meta name="description" content="Ứng dụng bóc tách hóa đơn điện tử XML chuẩn Thông tư 78/Nghị định 123, chống trùng lặp, tùy biến cột xuất Excel kéo thả và bảng tính trực tiếp tích hợp công thức">
+    <meta property="og:title" content="Trình Bóc Tách Hóa Đơn Điện Tử XML (TT78/NĐ123)">
+    <meta property="og:description" content="Ứng dụng bóc tách hóa đơn điện tử XML chuẩn Thông tư 78/Nghị định 123, chống trùng lặp, tùy biến cột xuất Excel kéo thả và bảng tính trực tiếp tích hợp công thức">
+
+    <!-- BẢO VỆ CHỐNG LỖI SCRIPT NGOẠI VI & BẮT NGOẠI LỆ TỰ ĐỘNG -->
+    <script>
+        window.onerror = function(message, source, lineno, colno, error) {
+            console.warn("Handled application notice:", message, source, lineno, colno);
+            return true;
+        };
+        window.addEventListener('unhandledrejection', function(event) {
+            console.warn("Handled promise rejection:", event.reason);
+            event.preventDefault();
+        });
+    </script>
+    
+    <!-- 1. BỘ THƯ VIỆN BẮT BUỘC ĐÚNG THỨ TỰ CHO LUCKYSHEET VÀ BẢNG TÍNH -->
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js" crossorigin="anonymous"></script>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/luckysheet/dist/plugins/css/pluginsCss.css" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/luckysheet/dist/plugins/plugins.css" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/luckysheet/dist/css/luckysheet.css" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/luckysheet/dist/assets/iconfont/iconfont.css" />
+    <script src="https://cdn.jsdelivr.net/npm/luckysheet/dist/plugins/js/plugin.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/luckysheet/dist/luckysheet.umd.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.0/Sortable.min.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/lucide@0.344.0/dist/umd/lucide.min.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.tailwindcss.com" crossorigin="anonymous"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Roboto+Mono:wght@400;500;600&display=swap');
+
+        /* 2. CÔ LẬP HOÀN TOÀN CSS CHO LUCKYSHEET: SỬA TRIỆT ĐỂ LỖI LỆCH Ô CHỌN MÀU XANH VÀ TRẮNG BẢNG */
+        #luckysheet, #luckysheet * {
+            box-sizing: content-box !important;
+        }
+        .luckysheet-cell-selected, 
+        .luckysheet-input-box, 
+        .luckysheet-cols-menu-item,
+        .luckysheet-sheet-selection {
+            box-sizing: border-box !important;
+        }
+        .spreadsheet-container-wrapper {
+            position: relative !important;
+            width: 100% !important;
+            height: calc(100vh - 220px) !important;
+            min-height: 520px !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            overflow: hidden !important;
+        }
+        #luckysheet {
+            margin: 0px !important;
+            padding: 0px !important;
+            position: absolute !important;
+            left: 0px !important;
+            top: 0px !important;
+            width: 100% !important;
+            height: 100% !important;
+        }
+
+        :root { 
+            --bg: #f8fafc; 
+            --ink: #0f172a; 
+            --slate-100: #f1f5f9;
+            --slate-200: #e2e8f0; 
+            --slate-300: #cbd5e1;
+            --slate-400: #94a3b8;
+            --slate-500: #64748b; 
+            --blue-600: #2563eb; 
+            --blue-700: #1d4ed8; 
+            --emerald-600: #059669;
+            --emerald-700: #047857;
+            --white: #ffffff; 
+        } 
+        
+        * { box-sizing: border-box; }
+
+        body { 
+            margin: 0; padding: 0; 
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; 
+            background-color: var(--bg); 
+            color: var(--ink); 
+            height: 100vh;
+            width: 100vw;
+            display: flex; flex-direction: column; 
+            overflow: hidden;
+            user-select: none;
+        } 
+        
+        ::-webkit-scrollbar { width: 7px; height: 7px; }
+        ::-webkit-scrollbar-track { background: var(--bg); }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+        
+        /* HEADER */
+        .header { 
+            height: 58px; 
+            background: var(--white); 
+            border-bottom: 1px solid var(--slate-200); 
+            display: flex; 
+            align-items: center; 
+            justify-content: space-between; 
+            padding: 0 24px; 
+            flex-shrink: 0; 
+        } 
+        .logo-area { display: flex; align-items: center; gap: 12px; } 
+        .logo-icon { 
+            width: 34px; height: 34px; 
+            background: linear-gradient(135deg, #059669 0%, #2563eb 100%); 
+            border-radius: 8px; 
+            display: flex; align-items: center; justify-content: center; 
+            color: white; 
+            box-shadow: 0 2px 4px rgba(5, 150, 105, 0.2);
+        } 
+        .app-title { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; color: var(--ink); } 
+        .badge { 
+            background: #dcfce7; color: #166534; 
+            padding: 4px 12px; border-radius: 9999px; 
+            font-size: 11px; font-weight: 600; text-transform: uppercase; 
+            display: flex; align-items: center; gap: 6px; 
+        } 
+        
+        /* MAIN 2-COLUMN GRID */
+        .main-grid { 
+            display: grid; 
+            grid-template-columns: 280px 1fr; 
+            gap: 16px; 
+            padding: 14px 20px; 
+            flex: 1; 
+            min-height: 0; 
+        } 
+        
+        @media (max-width: 1024px) {
+            .main-grid { grid-template-columns: 1fr; overflow-y: auto; }
+            body { overflow: auto; height: auto; min-height: 100vh; }
+            .content-area { min-height: 600px; }
+        }
+
+        /* SIDEBAR TRÁI */
+        .sidebar { display: flex; flex-direction: column; gap: 14px; overflow-y: auto; padding-right: 2px; } 
+        
+        .drop-zone { 
+            border: 2px dashed var(--slate-300); 
+            border-radius: 12px; 
+            padding: 22px 16px; 
+            text-align: center; 
+            background: var(--white); 
+            cursor: pointer; 
+            display: flex; flex-direction: column; align-items: center; gap: 10px; 
+            transition: all 0.2s ease; 
+        } 
+        .drop-zone:hover, .drop-zone.dragover { 
+            border-color: var(--blue-600); 
+            background-color: #eff6ff; 
+        } 
+        .drop-zone i, .drop-zone svg { color: var(--slate-500); transition: color 0.2s; } 
+        .drop-zone:hover i, .drop-zone:hover svg { color: var(--blue-600); } 
+
+        .stats-card { 
+            background: var(--white); 
+            border: 1px solid var(--slate-200); 
+            border-radius: 12px; 
+            padding: 16px; 
+            box-shadow: 0 1px 2px rgba(0,0,0,0.02);
+        } 
+        .stat-row { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 9px; } 
+        .stat-label { font-size: 12px; color: var(--slate-500); font-weight: 500; } 
+        .stat-value { font-size: 17px; font-weight: 700; color: var(--ink); font-family: 'Roboto Mono', monospace; } 
+        .stat-sub { font-size: 10px; font-weight: 600; color: var(--slate-500); margin-left: 4px; padding-bottom: 2px; }
+        
+        /* CONTENT AREA PHẢI */
+        .content-area { 
+            background: var(--white); 
+            border: 1px solid var(--slate-200); 
+            border-radius: 12px; 
+            display: flex; flex-direction: column; 
+            min-height: 0; 
+            box-shadow: 0 1px 3px rgba(0,0,0,0.04); 
+            overflow: hidden;
+        } 
+
+        /* TABS */
+        .tabs { 
+            display: flex; 
+            border-bottom: 1px solid var(--slate-200); 
+            padding: 0 16px; 
+            overflow-x: auto; 
+            flex-shrink: 0; 
+            background: #fafafa; 
+        } 
+        .tab { 
+            padding: 12px 16px; 
+            font-size: 13px; font-weight: 600; 
+            color: var(--slate-500); 
+            cursor: pointer; 
+            position: relative; 
+            border: none; 
+            background: transparent; 
+            display: flex; align-items: center; gap: 8px; 
+            white-space: nowrap; 
+            outline: none; 
+            transition: all 0.15s ease; 
+        } 
+        .tab:hover { color: var(--ink); }
+        .tab.active { color: var(--blue-600); background: var(--white); } 
+        .tab.active::after { 
+            content: ''; 
+            position: absolute; bottom: -1px; left: 0; right: 0; 
+            height: 2px; background: var(--blue-600); 
+        } 
+        
+        /* TOOLBAR */
+        .toolbar { 
+            padding: 10px 16px; 
+            border-bottom: 1px solid var(--slate-200); 
+            display: flex; flex-wrap: wrap; gap: 10px; 
+            align-items: center; 
+            background: #f8fafc; 
+            flex-shrink: 0; 
+        } 
+        .search-input { 
+            width: 100%; 
+            padding: 7px 12px 7px 34px; 
+            border: 1px solid var(--slate-200); 
+            border-radius: 6px; 
+            font-size: 13px; 
+            outline: none; 
+            background: white; 
+            transition: all 0.15s ease;
+        } 
+        .search-input:focus { border-color: var(--blue-600); box-shadow: 0 0 0 2px rgba(37,99,235,0.1); }
+        
+        .select-input { 
+            appearance: none; 
+            padding: 7px 28px 7px 12px; 
+            border: 1px solid var(--slate-200); 
+            border-radius: 6px; 
+            font-size: 13px; 
+            outline: none; 
+            background: white url('data:image/svg+xml;utf8,<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="%2364748b" stroke-width="2" xmlns="http://www.w3.org/2000/svg"><path d="M6 9l6 6 6-6"/></svg>') no-repeat right 8px center; 
+            cursor: pointer; 
+        }
+        .select-input:focus { border-color: var(--blue-600); }
+
+        /* BUTTONS */
+        .btn { 
+            padding: 7px 14px; 
+            border-radius: 6px; 
+            font-size: 13px; font-weight: 600; 
+            cursor: pointer; 
+            border: none; 
+            display: flex; align-items: center; justify-content: center; gap: 6px; 
+            transition: all 0.15s ease; 
+            white-space: nowrap; 
+            outline: none; 
+            user-select: none;
+        } 
+        .btn:hover { opacity: 0.95; transform: translateY(-1px); }
+        .btn:active { transform: translateY(0); }
+        .btn:disabled { opacity: 0.6; cursor: not-allowed; transform: none !important; }
+        
+        .btn-primary { background: var(--blue-600); color: white; } 
+        .btn-secondary { background: white; border: 1px solid var(--slate-200); color: var(--ink); } 
+        .btn-secondary:hover { background: #f8fafc; border-color: #cbd5e1; }
+        .btn-emerald { 
+            background: #059669; 
+            color: white; 
+            box-shadow: 0 1px 2px rgba(5, 150, 105, 0.25);
+        }
+        .btn-emerald:hover { background: #047857; }
+
+        /* TABLE VIEWPORT */
+        .table-container { flex: 1; overflow: auto; position: relative; } 
+        table { width: 100%; border-collapse: collapse; font-size: 13px; white-space: nowrap; } 
+        th { 
+            text-align: left; 
+            background: #f8fafc; 
+            color: var(--slate-500); 
+            font-weight: 600; 
+            padding: 9px 14px; 
+            border-bottom: 1px solid var(--slate-200); 
+            position: sticky; top: 0; z-index: 10; 
+        } 
+        td { 
+            padding: 8px 14px; 
+            border-bottom: 1px solid var(--slate-200); 
+            color: var(--ink); 
+            user-select: text;
+        } 
+        tr:hover td { background: #f8fafc; }
+        .text-right { text-align: right; } 
+        .text-center { text-align: center; }
+        .text-mono { font-family: 'Roboto Mono', monospace; font-size: 12px; } 
+        .truncate-cell { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+
+        /* MODAL POPUP */
+        .modal-overlay { 
+            position: fixed; inset: 0; 
+            background: rgba(15, 23, 42, 0.6); 
+            backdrop-filter: blur(4px); 
+            z-index: 100; 
+            display: flex; align-items: center; justify-content: center; 
+        }
+        .modal-overlay.hidden { display: none; }
+        .modal-box { 
+            background: var(--white); 
+            border-radius: 16px; 
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25); 
+            width: 95vw; max-width: 1120px; 
+            max-height: 92vh; 
+            display: flex; flex-direction: column; 
+            overflow: hidden; 
+            animation: modalIn 0.2s cubic-bezier(0.16, 1, 0.3, 1); 
+        }
+        @keyframes modalIn { from { opacity: 0; transform: scale(0.97) translateY(8px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+        
+        .modal-header { 
+            padding: 16px 24px; 
+            border-bottom: 1px solid var(--slate-200); 
+            display: flex; align-items: center; justify-content: space-between; 
+            background: #fafafa; 
+        }
+        .modal-title { font-size: 16px; font-weight: 700; color: var(--ink); display: flex; align-items: center; gap: 8px; }
+        .modal-close { 
+            cursor: pointer; color: var(--slate-500); 
+            border: none; background: transparent; 
+            padding: 4px; border-radius: 6px; 
+            transition: all 0.15s ease;
+        }
+        .modal-close:hover { color: var(--ink); background: #e2e8f0; }
+        .modal-body { padding: 18px 24px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 16px; }
+        .modal-footer { 
+            padding: 12px 24px; 
+            border-top: 1px solid var(--slate-200); 
+            background: #f8fafc; 
+            display: flex; justify-content: flex-end; gap: 10px; 
+        }
+        
+        .preset-bar { 
+            display: flex; gap: 8px; align-items: center; 
+            background: #f1f5f9; padding: 10px 14px; 
+            border-radius: 8px; flex-wrap: wrap; 
+        }
+        .mapping-table-wrapper { 
+            border: 1px solid var(--slate-200); 
+            border-radius: 8px; 
+            overflow: hidden; max-height: 380px; overflow-y: auto; 
+            background: white; 
+        }
+        .mapping-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        .mapping-table th { 
+            background: #f8fafc; font-weight: 600; color: var(--slate-500); 
+            padding: 9px 12px; border-bottom: 1px solid var(--slate-200); 
+            position: sticky; top: 0; z-index: 5; 
+        }
+        .mapping-table td { padding: 8px 12px; border-bottom: 1px solid var(--slate-200); vertical-align: top; }
+        .mapping-table input, .mapping-table select { 
+            width: 100%; padding: 7px 10px; 
+            border: 1px solid var(--slate-200); border-radius: 6px; 
+            outline: none; font-size: 13px; background: white; 
+        }
+        .mapping-table input:focus, .mapping-table select:focus { 
+            border-color: var(--blue-600); 
+            box-shadow: 0 0 0 2px rgba(37,99,235,0.1); 
+        }
+        
+        /* Drag & Drop Sortable */
+        .drag-handle { 
+            display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+            width: 36px; height: 32px; 
+            border-radius: 6px; cursor: grab; 
+            color: var(--slate-500); 
+            background: #f8fafc; border: 1px solid #e2e8f0; 
+            transition: all 0.15s ease;
+        }
+        .drag-handle:hover { background: #eff6ff; color: var(--blue-600); border-color: #bfdbfe; }
+        .drag-handle:active { cursor: grabbing; }
+        .sortable-ghost { opacity: 0.4; background-color: #eff6ff !important; border: 2px dashed var(--blue-600) !important; }
+
+        /* Formula Tag Pills */
+        .pill-group { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+        .pill-btn { 
+            display: inline-flex; align-items: center; 
+            padding: 2px 7px; font-size: 11px; font-weight: 500; 
+            background: #f1f5f9; border: 1px solid #cbd5e1; 
+            border-radius: 4px; color: var(--ink); 
+            cursor: pointer; transition: all 0.15s ease; 
+        }
+        .pill-btn:hover { background: var(--blue-600); color: white; border-color: var(--blue-600); }
+        .pill-btn.fn { background: #fdf4ff; border-color: #d8b4fe; color: #7e22ce; }
+        .pill-btn.fn:hover { background: #9333ea; color: white; }
+        .pill-btn.math { background: #ecfdf5; border-color: #a7f3d0; color: #047857; }
+        .pill-btn.math:hover { background: #059669; color: white; }
+        .formula-hint { font-size: 11px; color: var(--slate-500); margin-top: 4px; }
+        
+        .preview-box { border: 1px solid var(--slate-200); border-radius: 8px; padding: 10px; overflow-x: auto; background: #fafafa; }
+        .preview-table { width: 100%; min-width: 600px; border-collapse: collapse; font-size: 12px; }
+        .preview-table th, .preview-table td { border: 1px solid var(--slate-200); padding: 6px 10px; }
+        .preview-table th { background: #f1f5f9; font-weight: 600; color: var(--slate-500); }
+
+        /* LOADING OVERLAY */
+        .loading-overlay { 
+            position: fixed; inset: 0; 
+            background: rgba(15, 23, 42, 0.5); 
+            backdrop-filter: blur(4px); 
+            z-index: 200; 
+            display: flex; align-items: center; justify-content: center; 
+        }
+        .loading-overlay.hidden { display: none; }
+        .loading-box { 
+            background: var(--white); padding: 28px; 
+            border-radius: 16px; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1); 
+            display: flex; flex-direction: column; align-items: center; gap: 14px; 
+            min-width: 300px; 
+        }
+        .progress-bar-bg { width: 100%; background: var(--slate-200); border-radius: 9999px; height: 8px; overflow: hidden; margin-top: 4px; }
+        .progress-bar-fill { background: var(--blue-600); height: 8px; border-radius: 9999px; transition: width 0.2s ease-out; }
+
+        @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+        .animate-spin { animation: spin 1s linear infinite; }
+    </style>
+</head>
+<body>
+
+    <!-- Loading Overlay -->
+    <div id="loading-overlay" class="loading-overlay hidden">
+        <div class="loading-box">
+            <i data-lucide="loader-2" style="width: 36px; height: 36px; color: var(--blue-600);" class="animate-spin"></i>
+            <div style="text-align: center; width: 100%;">
+                <p id="loading-title" style="font-size: 16px; font-weight: 600; color: var(--ink); margin: 0;">Đang phân tích hóa đơn...</p>
+                <p id="loading-text" style="font-size: 13px; color: var(--slate-500); margin: 4px 0 0 0;">0 / 0 file</p>
+            </div>
+            <div class="progress-bar-bg">
+                <div id="loading-progress" class="progress-bar-fill" style="width: 0%"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Header -->
+    <header class="header">
+        <div class="logo-area">
+            <div class="logo-icon">
+                <i data-lucide="file-spreadsheet" style="width: 20px; height: 20px;"></i>
+            </div>
+            <div>
+                <div class="app-title">XML INVOICE PARSER <span style="font-weight: 400; opacity: 0.6;">TT78/NĐ123</span></div>
+            </div>
+        </div>
+        <div id="status-badge" class="badge hidden">
+            <i data-lucide="check-circle-2" style="width: 14px; height: 14px;"></i> Hệ thống Sẵn sàng
+        </div>
+    </header>
+
+    <!-- Main 2-Column Grid -->
+    <div class="main-grid">
+        
+        <!-- SIDEBAR TRÁI: DROPZONE & STATS CARD -->
+        <aside class="sidebar">
+            <!-- Dropzone -->
+            <div id="dropzone" class="drop-zone">
+                <i data-lucide="upload-cloud" style="width: 32px; height: 32px;"></i>
+                <div>
+                    <div style="font-size: 14px; font-weight: 600; color: var(--ink);">Tải lên hóa đơn XML</div>
+                    <div style="font-size: 12px; color: var(--slate-500); margin-top: 2px;">Kéo thả file hoặc thư mục vào đây</div>
+                </div>
+                <div style="display: flex; gap: 8px; width: 100%; margin-top: 6px;">
+                    <button onclick="document.getElementById('file-input-multiple').click(); event.stopPropagation();" class="btn btn-primary" style="flex: 1; padding: 7px 10px;">
+                        <i data-lucide="file-plus" style="width: 15px; height: 15px;"></i> File
+                    </button>
+                    <button onclick="document.getElementById('file-input-folder').click(); event.stopPropagation();" class="btn btn-secondary" style="flex: 1; padding: 7px 10px;">
+                        <i data-lucide="folder-open" style="width: 15px; height: 15px;"></i> Thư mục
+                    </button>
+                </div>
+                <input type="file" id="file-input-multiple" multiple accept=".xml" style="display: none;" onchange="handleFileInput(event)" />
+                <input type="file" id="file-input-folder" webkitdirectory directory multiple style="display: none;" onchange="handleFileInput(event)" />
+            </div>
+
+            <!-- Stats KPI Card -->
+            <div class="stats-card">
+                <div class="stat-row">
+                    <div class="stat-label">Tổng số hóa đơn</div>
+                    <div class="stat-value" id="kpi-total-files">0</div>
+                </div>
+                <div class="stat-row">
+                    <div class="stat-label">Hợp lệ / Trùng / Lỗi</div>
+                    <div class="stat-value" style="font-size: 15px;">
+                        <span style="color: #16a34a" id="kpi-valid-files-num">0</span> / 
+                        <span style="color: #8b5cf6" id="kpi-dup-files-num">0</span> / 
+                        <span style="color: #dc2626" id="kpi-error-files-num">0</span>
+                    </div>
+                </div>
+                <div style="height: 1px; background: var(--slate-200); margin: 10px 0;"></div>
+                <div class="stat-row" style="margin-bottom: 0;">
+                    <div class="stat-label">Tiền hàng (Chưa thuế)</div>
+                    <div style="display: flex; align-items: baseline;">
+                        <div class="stat-value" style="font-size: 15px;" id="kpi-total-before-tax">0</div>
+                        <div class="stat-sub">VND</div>
+                    </div>
+                </div>
+                <div class="stat-row" style="margin-bottom: 0; margin-top: 10px;">
+                    <div class="stat-label">Tiền thuế GTGT</div>
+                    <div style="display: flex; align-items: baseline;">
+                        <div class="stat-value" style="font-size: 15px;" id="kpi-tax-amount">0</div>
+                        <div class="stat-sub">VND</div>
+                    </div>
+                </div>
+                <div class="stat-row" style="margin-bottom: 0; margin-top: 10px;">
+                    <div class="stat-label">Tổng thanh toán</div>
+                    <div style="display: flex; align-items: baseline;">
+                        <div class="stat-value" style="color: var(--blue-600); font-size: 17px;" id="kpi-total-amount">0</div>
+                        <div class="stat-sub">VND</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Nút làm mới danh sách -->
+            <div style="margin-top: auto;">
+                <button onclick="clearData()" class="btn btn-secondary" style="width: 100%;">
+                    <i data-lucide="rotate-ccw" style="width: 15px; height: 15px;"></i> Làm mới danh sách
+                </button>
+            </div>
+        </aside>
+
+        <!-- KHUNG LÀM VIỆC CHÍNH BÊN PHẢI -->
+        <main class="content-area">
+            
+            <!-- TABS -->
+            <div class="tabs">
+                <button id="btn-tab-1" onclick="switchTab(1)" class="tab active">
+                    <i data-lucide="layout-list" style="width: 15px; height: 15px;"></i> Bảng kê tổng hợp
+                </button>
+                <button id="btn-tab-2" onclick="switchTab(2)" class="tab">
+                    <i data-lucide="table-properties" style="width: 15px; height: 15px;"></i> Chi tiết mặt hàng
+                </button>
+                <button id="btn-tab-4" onclick="switchTab(4)" class="tab">
+                    <i data-lucide="sheet" style="width: 15px; height: 15px;"></i> Bảng tính trực tiếp
+                </button>
+                <button id="btn-tab-3" onclick="switchTab(3)" class="tab" style="margin-left: auto;">
+                    <i data-lucide="alert-triangle" style="width: 15px; height: 15px; color: #f59e0b;"></i> File lỗi / Trùng lặp (<span id="error-count-tab">0</span>)
+                </button>
+            </div>
+
+            <!-- TOOLBAR -->
+            <div class="toolbar">
+                <div style="position: relative; flex: 1; min-width: 220px;">
+                    <i data-lucide="search" style="position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--slate-400); width: 15px; height: 15px;"></i>
+                    <input type="text" id="search-input" class="search-input" placeholder="Tìm theo số HĐ, MST, tên bên bán, bên mua...">
+                </div>
+                <select id="filter-tax" class="select-input">
+                    <option value="">Tất cả thuế suất</option>
+                    <option value="0%">0%</option>
+                    <option value="5%">5%</option>
+                    <option value="8%">8%</option>
+                    <option value="10%">10%</option>
+                    <option value="KCT">KCT (Không chịu thuế)</option>
+                </select>
+
+                <!-- NÚT NỔI BẬT: ĐỔ VÀO BẢNG TÍNH TRỰC TIẾP -->
+                <button id="btn-load-luckysheet" onclick="loadDataToLuckysheet()" class="btn btn-emerald" title="Đổ dữ liệu vào bảng tính trực tiếp Luckysheet">
+                    <i data-lucide="table-2" style="width: 16px; height: 16px;"></i>
+                    <span>📊 Đổ Vào Bảng Tính</span>
+                </button>
+
+                <!-- Nút xuất Excel mặc định (2 Sheet) -->
+                <button onclick="exportExcel()" class="btn btn-secondary" style="border-color: var(--blue-600); color: var(--blue-600);">
+                    <i data-lucide="download" style="width: 15px; height: 15px;"></i> Xuất Mặc Định (2 Sheet)
+                </button>
+
+                <!-- Nút mở cấu hình ánh xạ cột -->
+                <button onclick="openExportModal()" class="btn btn-primary">
+                    <i data-lucide="settings-2" style="width: 15px; height: 15px;"></i> Xuất Theo Mẫu Của Tôi
+                </button>
+            </div>
+
+            <!-- TAB CONTENTS -->
+            <div class="table-container">
+                <!-- Tab 1: Bảng kê tổng hợp -->
+                <div id="tab-1">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th style="width: 50px;">STT</th>
+                                <th>Tên file XML (Nhấn để tra cứu)</th>
+                                <th>Số hóa đơn</th>
+                                <th>Ký hiệu</th>
+                                <th>Ngày lập</th>
+                                <th>MST Bên Bán</th>
+                                <th>Tên Đơn Vị Bán</th>
+                                <th class="text-right">Cộng tiền hàng</th>
+                                <th class="text-right">Tiền thuế</th>
+                                <th class="text-right">Tổng thanh toán</th>
+                            </tr>
+                        </thead>
+                        <tbody id="table-1-body">
+                            <tr><td colspan="10" class="text-center" style="color: var(--slate-500); padding: 48px;">Chưa có dữ liệu. Vui lòng tải file XML lên.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <!-- Tab 2: Chi tiết mặt hàng -->
+                <div id="tab-2" style="display: none;">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th style="width: 50px;">STT</th>
+                                <th>Số HĐ</th>
+                                <th>Ký hiệu</th>
+                                <th>Tên hàng hóa / dịch vụ</th>
+                                <th class="text-center">ĐVT</th>
+                                <th class="text-right">Số lượng</th>
+                                <th class="text-right">Đơn giá</th>
+                                <th class="text-right">Thành tiền</th>
+                                <th class="text-center">Thuế suất</th>
+                                <th class="text-right">Tiền thuế</th>
+                            </tr>
+                        </thead>
+                        <tbody id="table-2-body">
+                            <tr><td colspan="10" class="text-center" style="color: var(--slate-500); padding: 48px;">Chưa có dữ liệu. Vui lòng tải file XML lên.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <!-- Tab 4: Bảng tính trực tiếp Luckysheet -->
+                <div id="tab-4" style="display: none; height: 100%; width: 100%;">
+                    <div class="spreadsheet-container-wrapper">
+                        <div id="luckysheet"></div>
+                    </div>
+                </div>
+
+                <!-- Tab 3: File lỗi / Trùng lặp -->
+                <div id="tab-3" style="display: none;">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th style="width: 60px;">STT</th>
+                                <th>Tên file / Đường dẫn</th>
+                                <th>Trạng thái / Nguyên nhân</th>
+                            </tr>
+                        </thead>
+                        <tbody id="table-3-body">
+                            <tr><td colspan="3" class="text-center" style="color: var(--slate-500); padding: 48px;">Không có file lỗi hoặc trùng lặp.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+        </main>
+    </div>
+
+    <!-- POPUP MODAL CẤU HÌNH ÁNH XẠ CỘT (COLUMN MAPPING & FORMULA BUILDER) -->
+    <div id="export-modal" class="modal-overlay hidden">
+        <div class="modal-box">
+            <div class="modal-header">
+                <div class="modal-title">
+                    <i data-lucide="calculator" style="width: 20px; height: 20px; color: var(--blue-600);"></i> 
+                    Cấu Hình Cột Xuất Excel & Bộ Công Thức Tính Toán (Formula Engine)
+                </div>
+                <button class="modal-close" onclick="closeExportModal()"><i data-lucide="x" style="width: 20px; height: 20px;"></i></button>
+            </div>
+            
+            <div class="modal-body">
+                <!-- Preset Bar -->
+                <div class="preset-bar">
+                    <div style="font-weight: 600; font-size: 13px; color: var(--ink); display: flex; align-items: center; gap: 6px;">
+                        <i data-lucide="bookmark" style="width: 15px; height: 15px; color: var(--blue-600);"></i> Mẫu cấu hình:
+                    </div>
+                    <select id="preset-select" class="select-input" style="flex: 1; min-width: 220px;" onchange="loadSelectedPreset()">
+                    </select>
+                    <button type="button" onclick="saveCurrentPreset()" class="btn btn-secondary" title="Lưu cấu hình hiện tại vào bộ nhớ">
+                        <i data-lucide="save" style="width: 14px; height: 14px;"></i> Lưu Mẫu Này
+                    </button>
+                    <button type="button" onclick="deleteCurrentPreset()" class="btn btn-secondary" style="color: #dc2626;" title="Xóa mẫu đang chọn">
+                        <i data-lucide="trash-2" style="width: 14px; height: 14px;"></i> Xóa Mẫu
+                    </button>
+                    <!-- 2 NÚT DI ĐỘNG: XUẤT VÀ NHẬP JSON -->
+                    <button type="button" onclick="exportPresetsToFile()" class="btn btn-secondary" style="border-color: #059669; color: #059669;" title="Tải file cấu hình mapping về máy tính (.json)">
+                        <i data-lucide="download" style="width: 14px; height: 14px;"></i> 📤 Xuất Mẫu (.json)
+                    </button>
+                    <button type="button" onclick="document.getElementById('preset-file-input').click()" class="btn btn-secondary" style="border-color: var(--blue-600); color: var(--blue-600);" title="Đọc file .json để khôi phục cấu hình">
+                        <i data-lucide="upload" style="width: 14px; height: 14px;"></i> 📥 Nhập Mẫu (.json)
+                    </button>
+                    <input type="file" id="preset-file-input" accept=".json" onchange="importPresetsFromFile(event)" style="display: none;" />
+                </div>
+                
+                <!-- Mapping Table Section -->
+                <div>
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                        <div style="font-weight: 600; font-size: 13px; color: var(--ink); display: flex; align-items: center; gap: 6px;">
+                            <i data-lucide="table-properties" style="width: 15px; height: 15px; color: var(--blue-600);"></i>
+                            Danh Sách Cột & Công Thức Áp Dụng:
+                        </div>
+                        <button type="button" onclick="addMappingColumn()" class="btn btn-primary" style="font-size: 12px; padding: 5px 12px;">
+                            <i data-lucide="plus" style="width: 14px; height: 14px;"></i> Thêm Cột Mới
+                        </button>
+                    </div>
+                    
+                    <div class="mapping-table-wrapper">
+                        <table class="mapping-table">
+                            <thead>
+                                <tr>
+                                    <th style="width: 50px; text-align: center;" title="Kéo thả vị trí"><i data-lucide="grip-vertical" style="width: 14px; height: 14px; display: inline-block;"></i></th>
+                                    <th style="width: 22%;">Tên Tiêu Đề Cột (Header)</th>
+                                    <th style="width: 24%;">Chế Độ Nguồn Dữ Liệu</th>
+                                    <th style="width: 48%;">Cấu Hình / Công Thức & Thẻ Kéo Thả</th>
+                                    <th style="width: 46px; text-align: center;">Xóa</th>
+                                </tr>
+                            </thead>
+                            <tbody id="mapping-tbody">
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Live Preview Section -->
+                <div style="margin-top: 2px;">
+                    <div id="preview-container" class="preview-box">
+                    </div>
+                </div>
+            </div>
+
+            <div class="modal-footer">
+                <button type="button" onclick="closeExportModal()" class="btn btn-secondary">Đóng</button>
+                <button type="button" onclick="executeCustomExport()" class="btn btn-primary" style="background: #16a34a;">
+                    <i data-lucide="file-spreadsheet" style="width: 15px; height: 15px;"></i> Xuất File Excel Theo Mẫu Này (.xlsx)
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- JAVASCRIPT XỬ LÝ TOÀN BỘ LOGIC -->
+    <script>
+        // --- 1. STATE MANAGEMENT ---
+        let allInvoices = [];
+        let allItems = [];
+        let errorFiles = [];
+        let duplicateFiles = [];
+        let invoiceKeys = new Set();
+        let filteredInvoices = [];
+        let filteredItems = [];
+        let isLuckysheetInited = false;
+
+        // Khởi tạo icons khi tải trang
+        document.addEventListener("DOMContentLoaded", () => {
+            if (window.lucide) lucide.createIcons();
+            window.addEventListener('resize', () => {
+                if (isLuckysheetInited && window.luckysheet && window.luckysheet.resize) {
+                    luckysheet.resize();
+                }
+            });
+        });
+
+        // Định dạng tiền tệ VND
+        const formatCurrency = (num) => {
+            if (!num || isNaN(num)) return "0";
+            return new Intl.NumberFormat('vi-VN').format(num);
+        };
+
+        // Hàm làm sạch số tiền (cleanNumber) chống lỗi định dạng chấm/phẩy/chuỗi
+        function cleanNumber(val) {
+            if (val === null || val === undefined) return 0;
+            if (typeof val === 'number') return isNaN(val) ? 0 : val;
+            let s = String(val).trim();
+            if (!s) return 0;
+
+            s = s.replace(/[^0-9.,-]/g, '');
+            if (!s || s === '-') return 0;
+
+            const hasDot = s.includes('.');
+            const hasComma = s.includes(',');
+
+            if (hasDot && hasComma) {
+                const lastDot = s.lastIndexOf('.');
+                const lastComma = s.lastIndexOf(',');
+                if (lastComma > lastDot) {
+                    s = s.replace(/\./g, '').replace(',', '.');
+                } else {
+                    s = s.replace(/,/g, '');
+                }
+            } else if (hasDot) {
+                const dotParts = s.split('.');
+                if (dotParts.length > 2) {
+                    s = s.replace(/\./g, '');
+                }
+            } else if (hasComma) {
+                const commaParts = s.split(',');
+                if (commaParts.length > 2) {
+                    s = s.replace(/,/g, '');
+                } else if (commaParts.length === 2) {
+                    s = s.replace(',', '.');
+                }
+            }
+
+            const n = parseFloat(s);
+            return isNaN(n) ? 0 : n;
+        }
+
+        const formatDate = (dateStr) => {
+            if (!dateStr) return "";
+            try {
+                const parts = dateStr.split('T')[0].split('-');
+                if(parts.length === 3) {
+                    return `${parts[2]}/${parts[1]}/${parts[0]}`;
+                }
+                const d = new Date(dateStr);
+                if(isNaN(d.getTime())) return dateStr;
+                const day = String(d.getDate()).padStart(2, '0');
+                const month = String(d.getMonth() + 1).padStart(2, '0');
+                return `${day}/${month}/${d.getFullYear()}`;
+            } catch {
+                return dateStr;
+            }
+        };
+
+        function showLoading(show, title = "Đang phân tích dữ liệu...") {
+            const el = document.getElementById('loading-overlay');
+            if(show) {
+                el.classList.remove('hidden');
+                document.getElementById('loading-title').innerText = title;
+                document.getElementById('loading-progress').style.width = '0%';
+            } else {
+                el.classList.add('hidden');
+            }
+        }
+
+        function updateLoadingProgress(current, total) {
+            document.getElementById('loading-text').innerText = `${current} / ${total} file`;
+            const percent = total > 0 ? Math.round((current / total) * 100) : 0;
+            document.getElementById('loading-progress').style.width = `${percent}%`;
+        }
+
+        function switchTab(tabIndex) {
+            [1, 2, 3, 4].forEach(i => {
+                const content = document.getElementById(`tab-${i}`);
+                const btn = document.getElementById(`btn-tab-${i}`);
+                if (!content || !btn) return;
+                
+                if(i === tabIndex) {
+                    content.style.display = 'block';
+                    btn.classList.add('active');
+                } else {
+                    content.style.display = 'none';
+                    btn.classList.remove('active');
+                }
+            });
+            if (tabIndex === 4) {
+                setTimeout(() => {
+                    if (!isLuckysheetInited) {
+                        initLuckysheet();
+                    } else if (window.luckysheet && window.luckysheet.resize) {
+                        luckysheet.resize();
+                    }
+                }, 60);
+            }
+            if (window.lucide) lucide.createIcons();
+        }
+
+        // --- 2. DRAG & DROP & FILE SELECTION ---
+        const dropzone = document.getElementById('dropzone');
+        
+        dropzone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            dropzone.classList.add('dragover');
+        });
+        
+        dropzone.addEventListener('dragleave', () => {
+            dropzone.classList.remove('dragover');
+        });
+        
+        dropzone.addEventListener('drop', async (e) => {
+            e.preventDefault();
+            dropzone.classList.remove('dragover');
+            const items = e.dataTransfer.items;
+            if (items) {
+                let filesToProcess = [];
+                for (let i = 0; i < items.length; i++) {
+                    const item = items[i].webkitGetAsEntry();
+                    if (item) await traverseFileTree(item, filesToProcess);
+                }
+                processFilesList(filesToProcess);
+            }
+        });
+
+        async function traverseFileTree(item, pathList) {
+            if (item.isFile) {
+                const file = await new Promise(resolve => item.file(resolve));
+                if (file.name.toLowerCase().endsWith('.xml')) {
+                    pathList.push(file);
+                }
+            } else if (item.isDirectory) {
+                const dirReader = item.createReader();
+                let entries = [];
+                let readResult = [];
+                do {
+                    readResult = await new Promise(resolve => dirReader.readEntries(resolve));
+                    entries.push(...readResult);
+                } while (readResult.length > 0);
+                for (let entry of entries) {
+                    await traverseFileTree(entry, pathList);
+                }
+            }
+        }
+
+        function handleFileInput(e) {
+            const files = Array.from(e.target.files).filter(f => f.name.toLowerCase().endsWith('.xml'));
+            if (files.length) processFilesList(files);
+            e.target.value = '';
+        }
+
+        async function processFilesList(files) {
+            if (files.length === 0) return;
+            showLoading(true, "Đang phân tích hóa đơn XML...");
+            let processed = 0;
+            const total = files.length;
+            
+            let prevValid = allInvoices.length;
+            let prevDup = duplicateFiles.length;
+            let prevErr = errorFiles.length;
+
+            const chunkSize = 25; 
+            for (let i = 0; i < files.length; i += chunkSize) {
+                const chunk = files.slice(i, i + chunkSize);
+                await Promise.all(chunk.map(file => processSingleFile(file)));
+                processed += chunk.length;
+                updateLoadingProgress(processed, total);
+                await new Promise(r => setTimeout(r, 10)); 
+            }
+
+            renderAll();
+            showLoading(false);
+            
+            const badge = document.getElementById('status-badge');
+            badge.classList.remove('hidden');
+            
+            const batchValid = allInvoices.length - prevValid;
+            const batchDup = duplicateFiles.length - prevDup;
+            const batchErr = errorFiles.length - prevErr;
+            
+            showToast(`Quét xong ${total} file: ${batchValid} hợp lệ, ${batchDup} trùng lặp đã loại bỏ, ${batchErr} file lỗi`);
+        }
+
+        function processSingleFile(file) {
+            return new Promise((resolve) => {
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    const text = e.target.result;
+                    const path = file.webkitRelativePath || file.name;
+                    parseXML(text, path);
+                    resolve();
+                };
+                reader.onerror = () => {
+                    errorFiles.push({ fileName: file.name, error: "Lỗi đọc file (FileReader error)" });
+                    resolve();
+                };
+                reader.readAsText(file);
+            });
+        }
+
+        // --- 3. BỘ BÓC TÁCH XML ĐẦY ĐỦ (FULL XML PARSING ENGINE) ---
+        function parseXML(xmlStr, fileName) {
+            try {
+                const parser = new DOMParser();
+                const doc = parser.parseFromString(xmlStr, "text/xml");
+                
+                if (doc.getElementsByTagName("parsererror").length > 0) {
+                    throw new Error("Cấu trúc XML không hợp lệ hoặc bị hỏng.");
+                }
+
+                const getT = (node, tags) => {
+                    if (!node) return "";
+                    for (let tag of tags) {
+                        let els = node.getElementsByTagName(tag);
+                        if (els.length && els[0].textContent) return els[0].textContent.trim();
+                        els = node.getElementsByTagNameNS("*", tag);
+                        if (els.length && els[0].textContent) return els[0].textContent.trim();
+                    }
+                    return "";
+                };
+
+                const getSection = (tags) => {
+                    for (let tag of tags) {
+                        let els = doc.getElementsByTagName(tag);
+                        if (els.length) return els[0];
+                        els = doc.getElementsByTagNameNS("*", tag);
+                        if (els.length) return els[0];
+                    }
+                    return doc;
+                };
+
+                const sellerNode = getSection(['NBan', 'nban', 'Seller', 'SellerInfo']);
+                const buyerNode = getSection(['NMua', 'nmua', 'Buyer', 'BuyerInfo']);
+
+                const sellerTax = getT(sellerNode, ['MST', 'mst', 'TaxCode']);
+                const series = getT(doc, ['KHHDon', 'khhdon', 'InvoiceSeries', 'KHMSHDon']);
+                let number = getT(doc, ['SHDon', 'shdon', 'InvoiceNumber', 'SoHDon']);
+                const sellerName = getT(sellerNode, ['Ten', 'ten', 'Name', 'SellerName']);
+                
+                // --- CHỐNG TRÙNG LẶP HÓA ĐƠN ---
+                const normNumber = (number || '').replace(/\s+/g, '').replace(/^0+/, '') || '0';
+                const uniqueKey = `${sellerTax || 'UNKNOWN'}_${series || 'NOSERIES'}_${normNumber}`;
+                
+                if (invoiceKeys.has(uniqueKey)) {
+                    duplicateFiles.push({
+                        fileName: fileName,
+                        reason: `Trùng với hóa đơn số ${number} - Ký hiệu ${series} của MST ${sellerTax}`,
+                        uniqueKey: uniqueKey
+                    });
+                    return;
+                }
+                
+                if (sellerTax && number) {
+                    invoiceKeys.add(uniqueKey);
+                }
+
+                // Trích xuất thông tin tra cứu
+                const lookupUrlTags = ['UrlTraCuu', 'urltracuu', 'LinkTraCuu', 'TrangTraCuu', 'TrCuu', 'trcuu', 'TrangThuVien', 'URL', 'url'];
+                const lookupCodeTags = ['MaTraCuu', 'matracuu', 'MTCuu', 'mtcuu', 'MaBaoMat', 'MaSoBiMat', 'SecretCode', 'Macqt', 'macqt', 'MDCQThue', 'mdcqthue'];
+                
+                let lookupUrl = getT(doc, lookupUrlTags);
+                let lookupCode = getT(doc, lookupCodeTags);
+                
+                if (!lookupUrl || !lookupCode) {
+                    const allTTin = doc.getElementsByTagNameNS ? doc.getElementsByTagNameNS('*', 'TTin') : doc.getElementsByTagName('TTin');
+                    for (let i = 0; i < allTTin.length; i++) {
+                        const ttruong = getT(allTTin[i], ['TTruong', 'ttruong']);
+                        const dlieu = getT(allTTin[i], ['DLieu', 'dlieu']);
+                        if (ttruong && dlieu) {
+                            const t = ttruong.toLowerCase();
+                            if (!lookupUrl && (t.includes('url') || t.includes('tracuu') || t.includes('link') || t.includes('website'))) {
+                                if (dlieu.startsWith('http') || dlieu.includes('.vn') || dlieu.includes('.com')) lookupUrl = dlieu;
+                            }
+                            if (!lookupCode && (t.includes('matracuu') || t.includes('mabaomat') || t.includes('secret') || t === 'mtcuu')) {
+                                lookupCode = dlieu;
+                            }
+                        }
+                    }
+                }
+                
+                if (lookupUrl && !lookupUrl.startsWith('http')) {
+                    lookupUrl = 'https://' + lookupUrl;
+                }
+
+                // Quét thông tin tiền hàng và thanh toán
+                const ttoanSection = getSection(['TToan', 'ttoan', 'TongHop', 'tonghop', 'Payment', 'Total']);
+
+                // SỬA LỖI TỔNG THANH TOÁN = 0: Quét sâu toàn diện các thẻ
+                const totalAmountTags = [
+                    'TgTTToan', 'tgtttoan', 'TotalAmount', 'totalAmount', 
+                    'TTToan', 'tttoan', 'TongTienThanhToan', 'tongtienthanhtoan', 
+                    'SoTienThanhToan', 'sotienthanhtoan', 'SoTienBangSo'
+                ];
+                let rawTotalAmount = getT(ttoanSection, totalAmountTags);
+                if (!rawTotalAmount) rawTotalAmount = getT(doc, totalAmountTags);
+                let totalAmount = cleanNumber(rawTotalAmount);
+
+                const beforeTaxTags = [
+                    'TgTCThue', 'tgtcthue', 'TotalBeforeTax', 'totalBeforeTax', 
+                    'TgThTien', 'tgtthtien', 'thtien', 'TongTienChuaThue', 'tongtienchuathue'
+                ];
+                let rawBeforeTax = getT(ttoanSection, beforeTaxTags);
+                if (!rawBeforeTax) rawBeforeTax = getT(doc, beforeTaxTags);
+                let totalBeforeTax = cleanNumber(rawBeforeTax);
+
+                const taxAmountTags = [
+                    'TgTThue', 'tgtthue', 'TaxAmount', 'taxAmount', 
+                    'TienThue', 'tienthue', 'TongTienThue', 'tongtienthue'
+                ];
+                let rawTaxAmount = getT(ttoanSection, taxAmountTags);
+                if (!rawTaxAmount) rawTaxAmount = getT(doc, taxAmountTags);
+                let taxAmount = cleanNumber(rawTaxAmount);
+
+                // Fallback cấp 1: nếu sau quét tất cả thẻ mà totalAmount <= 0
+                if (totalAmount <= 0) {
+                    if (totalBeforeTax > 0 || taxAmount > 0) {
+                        totalAmount = totalBeforeTax + taxAmount;
+                    }
+                }
+
+                const inv = {
+                    fileName: fileName,
+                    xmlContent: xmlStr,
+                    lookupUrl: lookupUrl,
+                    lookupCode: lookupCode,
+                    series: series,
+                    number: number,
+                    date: getT(doc, ['NLap', 'nlap', 'IssueDate', 'InvoiceDate', 'NgayLap']),
+                    sellerTax: sellerTax,
+                    sellerName: sellerName,
+                    buyerTax: getT(buyerNode, ['MST', 'mst', 'TaxCode']),
+                    buyerName: getT(buyerNode, ['Ten', 'ten', 'Name', 'BuyerName']),
+                    totalBeforeTax: totalBeforeTax,
+                    taxAmount: taxAmount,
+                    totalAmount: totalAmount,
+                    items: []
+                };
+
+                if (!inv.number && !inv.sellerTax && !inv.sellerName) {
+                    throw new Error("Không tìm thấy thông tin hóa đơn chuẩn (Thiếu Số HĐ hoặc MST).");
+                }
+
+                // Quét danh sách mặt hàng chi tiết
+                const itemsList = getSection(['DSHHDVu', 'dshhdvu', 'InvoiceLines']);
+                let itemNodes = [];
+                for (let tag of ['HHDVu', 'hhdvu', 'Item', 'InvoiceItem']) {
+                    itemNodes = itemsList.getElementsByTagName(tag);
+                    if (!itemNodes.length && itemsList.getElementsByTagNameNS) {
+                        itemNodes = itemsList.getElementsByTagNameNS("*", tag);
+                    }
+                    if (itemNodes.length) break;
+                }
+                
+                if (!itemNodes.length) {
+                    for (let tag of ['HHDVu', 'hhdvu', 'Item', 'InvoiceItem']) {
+                        itemNodes = doc.getElementsByTagName(tag);
+                        if (!itemNodes.length && doc.getElementsByTagNameNS) {
+                            itemNodes = doc.getElementsByTagNameNS("*", tag);
+                        }
+                        if (itemNodes.length) break;
+                    }
+                }
+
+                for (let i = 0; i < itemNodes.length; i++) {
+                    const node = itemNodes[i];
+                    const name = getT(node, ['THHDVu', 'thhdvu', 'ItemName', 'Ten']);
+                    if (!name) continue; 
+                    
+                    const taxRateStr = getT(node, ['TSuat', 'tsuat', 'TaxRate']);
+                    const amount = cleanNumber(getT(node, ['ThTien', 'thtien', 'Amount']));
+                    const qty = cleanNumber(getT(node, ['SLuong', 'sluong', 'Quantity']));
+                    let price = cleanNumber(getT(node, ['DGia', 'dgia', 'UnitPrice']));
+                    if (price <= 0 && qty > 0 && amount > 0) {
+                        price = Math.round(amount / qty);
+                    }
+                    
+                    let calculatedTaxAmount = cleanNumber(getT(node, ['TienThue', 'tienthue', 'TaxAmount']));
+                    if (taxRateStr && taxRateStr.toUpperCase() !== 'KCT' && taxRateStr.toUpperCase() !== 'KKKNT') {
+                        const rateMatch = taxRateStr.match(/(\d+)/);
+                        if (rateMatch) {
+                            const parsedRate = parseInt(rateMatch[1], 10);
+                            if (calculatedTaxAmount <= 0) {
+                                calculatedTaxAmount = Math.round(amount * (parsedRate / 100));
+                            }
+                        }
+                    }
+
+                    const item = {
+                        name: name,
+                        unit: getT(node, ['DVTinh', 'dvtinh', 'UnitName']) || "Cái",
+                        qty: qty || 1,
+                        price: price,
+                        amount: amount || (qty * price),
+                        taxRate: taxRateStr,
+                        taxAmount: calculatedTaxAmount,
+                        number: number,
+                        series: series,
+                        date: inv.date,
+                        sellerName: sellerName,
+                        sellerTax: sellerTax,
+                        buyerName: inv.buyerName,
+                        buyerTax: inv.buyerTax
+                    };
+                    
+                    inv.items.push(item);
+                    allItems.push({
+                        fileName: fileName,
+                        series: inv.series,
+                        number: inv.number,
+                        date: inv.date,
+                        sellerName: inv.sellerName,
+                        ...item
+                    });
+                }
+
+                // Fallback cấp 2: Nếu totalAmount vẫn <= 0 mà có các mặt hàng
+                if (inv.totalAmount <= 0 && inv.items.length > 0) {
+                    let itemsBeforeTax = 0;
+                    let itemsTax = 0;
+                    for (let it of inv.items) {
+                        itemsBeforeTax += (it.amount || 0);
+                        itemsTax += (it.taxAmount || 0);
+                    }
+                    if (itemsBeforeTax > 0) {
+                        if (inv.totalBeforeTax <= 0) inv.totalBeforeTax = itemsBeforeTax;
+                        if (inv.taxAmount <= 0) inv.taxAmount = itemsTax;
+                        inv.totalAmount = inv.totalBeforeTax + inv.taxAmount;
+                    }
+                }
+
+                allInvoices.push(inv);
+
+            } catch (error) {
+                errorFiles.push({ fileName, error: error.message });
+            }
+        }
+
+        // --- 4. FILTERING & RENDERING ---
+        function renderAll() {
+            applyFilters();
+            updateKPIs();
+            renderTable1();
+            renderTable2();
+            renderTable3();
+            if (window.lucide) lucide.createIcons();
+        }
+
+        function applyFilters() {
+            const search = document.getElementById('search-input').value.toLowerCase().trim();
+            const taxFilter = document.getElementById('filter-tax').value;
+
+            filteredInvoices = allInvoices.filter(inv => {
+                const matchSearch = !search ||
+                    (inv.sellerTax && inv.sellerTax.toLowerCase().includes(search)) ||
+                    (inv.sellerName && inv.sellerName.toLowerCase().includes(search)) ||
+                    (inv.number && inv.number.toLowerCase().includes(search)) ||
+                    (inv.buyerName && inv.buyerName.toLowerCase().includes(search));
+
+                const matchTax = !taxFilter || inv.items.some(i => i.taxRate === taxFilter);
+                return matchSearch && matchTax;
+            });
+
+            filteredItems = allItems.filter(item => {
+                const matchSearch = !search ||
+                    (item.sellerName && item.sellerName.toLowerCase().includes(search)) ||
+                    (item.number && item.number.toLowerCase().includes(search)) ||
+                    (item.name && item.name.toLowerCase().includes(search));
+
+                const matchTax = !taxFilter || item.taxRate === taxFilter;
+                return matchSearch && matchTax;
+            });
+        }
+
+        document.getElementById('search-input').addEventListener('input', () => {
+            clearTimeout(window.searchTimeout);
+            window.searchTimeout = setTimeout(renderAll, 250);
+        });
+        
+        document.getElementById('filter-tax').addEventListener('change', renderAll);
+
+        function updateKPIs() {
+            document.getElementById('kpi-total-files').innerText = allInvoices.length + errorFiles.length + duplicateFiles.length;
+            document.getElementById('kpi-valid-files-num').innerText = allInvoices.length;
+            document.getElementById('kpi-dup-files-num').innerText = duplicateFiles.length;
+            document.getElementById('kpi-error-files-num').innerText = errorFiles.length;
+
+            const totalBeforeTax = filteredInvoices.reduce((sum, inv) => sum + (inv.totalBeforeTax || 0), 0);
+            const taxAmount = filteredInvoices.reduce((sum, inv) => sum + (inv.taxAmount || 0), 0);
+            const totalAmount = filteredInvoices.reduce((sum, inv) => sum + (inv.totalAmount || 0), 0);
+
+            document.getElementById('kpi-total-before-tax').innerText = formatCurrency(totalBeforeTax);
+            document.getElementById('kpi-tax-amount').innerText = formatCurrency(taxAmount);
+            document.getElementById('kpi-total-amount').innerText = formatCurrency(totalAmount);
+            
+            document.getElementById('error-count-tab').innerText = errorFiles.length + duplicateFiles.length;
+        }
+
+        function renderTable1() {
+            const tbody = document.getElementById('table-1-body');
+            if (filteredInvoices.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="10" class="text-center" style="color: var(--slate-500); padding: 48px;">Không tìm thấy dữ liệu hóa đơn phù hợp.</td></tr>`;
+                return;
+            }
+            
+            let html = '';
+            for (let idx = 0; idx < filteredInvoices.length; idx++) {
+                const inv = filteredInvoices[idx];
+                const rowBg = inv.isViewed ? 'background-color: #f0fdf4;' : '';
+                html += `
+                <tr id="row-inv-${idx}" style="${rowBg}">
+                    <td style="color: var(--slate-500); text-align: center;">${idx + 1}</td>
+                    <td class="truncate-cell" title="Nhấn để gửi hóa đơn sang tracuuhoadon.vn">
+                        <a onclick="handleLookupClick(${idx})" style="display: flex; align-items: center; gap: 6px; color: var(--blue-600); font-weight: 500; text-decoration: none; cursor: pointer;">
+                            <i data-lucide="file-code-2" style="width: 14px; height: 14px; opacity: 0.7;"></i> 
+                            <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${inv.fileName}</span>
+                            <i data-lucide="external-link" style="width: 12px; height: 12px; opacity: 0.6;"></i>
+                        </a>
+                        <div id="badge-inv-${idx}" style="margin-top: 3px; display: ${inv.isViewed ? 'block' : 'none'};">
+                            <span style="color: #10b981; font-size: 10px; font-weight: 600; display: flex; align-items: center; gap: 3px;">
+                                <i data-lucide="check-circle-2" style="width: 11px; height: 11px;"></i> Đã tra cứu
+                            </span>
+                        </div>
+                    </td>
+                    <td class="text-mono" style="font-weight: 700; text-align: center;">${inv.number || ''}</td>
+                    <td style="font-weight: 500; text-align: center;">${inv.series || ''}</td>
+                    <td style="text-align: center;">${formatDate(inv.date)}</td>
+                    <td class="text-mono" style="text-align: center;">${inv.sellerTax || ''}</td>
+                    <td class="truncate-cell" title="${inv.sellerName}" style="font-weight: 500;">${inv.sellerName || ''}</td>
+                    <td class="text-right" style="font-weight: 500;">${formatCurrency(inv.totalBeforeTax)}</td>
+                    <td class="text-right" style="color: var(--blue-600); font-weight: 500;">${formatCurrency(inv.taxAmount)}</td>
+                    <td class="text-right" style="font-weight: 700;">${formatCurrency(inv.totalAmount)}</td>
+                </tr>`;
+            }
+            tbody.innerHTML = html;
+        }
+
+        function renderTable2() {
+            const tbody = document.getElementById('table-2-body');
+            if (filteredItems.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="10" class="text-center" style="color: var(--slate-500); padding: 48px;">Không tìm thấy dữ liệu mặt hàng.</td></tr>`;
+                return;
+            }
+
+            let html = '';
+            for (let idx = 0; idx < filteredItems.length; idx++) {
+                const item = filteredItems[idx];
+                html += `
+                <tr>
+                    <td style="color: var(--slate-500); text-align: center;">${idx + 1}</td>
+                    <td class="text-mono" style="font-weight: 700; text-align: center;">${item.number || ''}</td>
+                    <td style="font-weight: 500; text-align: center;">${item.series || ''}</td>
+                    <td class="truncate-cell" title="${item.name}" style="font-weight: 500;">${item.name || ''}</td>
+                    <td class="text-center">${item.unit || ''}</td>
+                    <td class="text-right" style="font-weight: 500;">${formatCurrency(item.qty)}</td>
+                    <td class="text-right">${formatCurrency(item.price)}</td>
+                    <td class="text-right" style="font-weight: 500;">${formatCurrency(item.amount)}</td>
+                    <td class="text-center"><span style="padding: 2px 6px; background: var(--slate-100); border: 1px solid var(--slate-200); border-radius: 4px; font-size: 11px; font-weight: 600;">${item.taxRate || '-'}</span></td>
+                    <td class="text-right" style="color: var(--blue-600); font-weight: 500;">${formatCurrency(item.taxAmount)}</td>
+                </tr>`;
+            }
+            tbody.innerHTML = html;
+        }
+
+        function renderTable3() {
+            const tbody = document.getElementById('table-3-body');
+            const totalIssues = errorFiles.length + duplicateFiles.length;
+            if(totalIssues === 0) {
+                tbody.innerHTML = `<tr><td colspan="3" class="text-center" style="color: var(--slate-500); padding: 48px;">Tuyệt vời! Không phát hiện file lỗi hoặc trùng lặp.</td></tr>`;
+                return;
+            }
+            
+            let html = '';
+            let stt = 1;
+            
+            for (let idx = 0; idx < duplicateFiles.length; idx++) {
+                const dup = duplicateFiles[idx];
+                html += `
+                <tr style="background-color: #f5f3ff;">
+                    <td style="color: var(--slate-500); text-align: center;">${stt++}</td>
+                    <td style="font-weight: 500; word-break: break-all; white-space: normal;">
+                        <div style="display: flex; align-items: center; gap: 8px;">
+                            <i data-lucide="copy" style="width: 16px; height: 16px; color: #8b5cf6;"></i> ${dup.fileName}
+                        </div>
+                    </td>
+                    <td style="color: #7c3aed; font-weight: 500; white-space: normal;">${dup.reason}</td>
+                </tr>`;
+            }
+            
+            for (let idx = 0; idx < errorFiles.length; idx++) {
+                const err = errorFiles[idx];
+                html += `
+                <tr>
+                    <td style="color: var(--slate-500); text-align: center;">${stt++}</td>
+                    <td style="font-weight: 500; word-break: break-all; white-space: normal;">
+                        <div style="display: flex; align-items: center; gap: 8px;">
+                            <i data-lucide="file-warning" style="width: 16px; height: 16px; color: #f59e0b;"></i> ${err.fileName}
+                        </div>
+                    </td>
+                    <td style="color: #dc2626; font-weight: 500; white-space: normal;">${err.error}</td>
+                </tr>`;
+            }
+            
+            tbody.innerHTML = html;
+        }
+
+        function clearData() {
+            if(allInvoices.length === 0 && errorFiles.length === 0 && duplicateFiles.length === 0) return;
+            if(!confirm("Bạn có chắc chắn muốn xóa toàn bộ danh sách dữ liệu hiện tại?")) return;
+            
+            allInvoices = [];
+            allItems = [];
+            errorFiles = [];
+            duplicateFiles = [];
+            invoiceKeys.clear();
+            document.getElementById('search-input').value = '';
+            document.getElementById('filter-tax').value = '';
+            
+            const badge = document.getElementById('status-badge');
+            badge.classList.add('hidden');
+            
+            renderAll();
+            if (isLuckysheetInited) {
+                initLuckysheet();
+            }
+            showToast("Đã làm sạch toàn bộ dữ liệu.");
+        }
+
+        // --- 5. BẢNG TÍNH TRỰC TIẾP LUCKYSHEET ---
+        function buildLuckysheetData() {
+            // Sheet 1: Bảng kê tổng hợp
+            const headers1 = ["STT", "Số hóa đơn", "Ký hiệu", "Ngày lập", "MST Bên Bán", "Tên Đơn Vị Bán", "MST Bên Mua", "Tên Đơn Vị Mua", "Cộng tiền hàng", "Tiền thuế GTGT", "Tổng thanh toán"];
+            const celldata1 = [];
+            
+            // Header Row 0
+            headers1.forEach((h, c) => {
+                celldata1.push({
+                    r: 0, c: c,
+                    v: {
+                        v: h, m: h, ct: { fa: "General", t: "g" },
+                        bg: "#e2e8f0", bl: 1, ht: 1, vt: 1
+                    }
+                });
+            });
+            
+            const invoices = filteredInvoices.length > 0 ? filteredInvoices : allInvoices;
+            invoices.forEach((inv, idx) => {
+                const r = idx + 1;
+                const rowVals = [
+                    { v: idx + 1, m: String(idx + 1), t: "n", ht: 1 },
+                    { v: inv.number || "", m: inv.number || "", t: "g", ht: 1, bl: 1 },
+                    { v: inv.series || "", m: inv.series || "", t: "g", ht: 1 },
+                    { v: formatDate(inv.date), m: formatDate(inv.date), t: "g", ht: 1 },
+                    { v: inv.sellerTax || "", m: inv.sellerTax || "", t: "g", ht: 0 },
+                    { v: inv.sellerName || "", m: inv.sellerName || "", t: "g", ht: 0 },
+                    { v: inv.buyerTax || "", m: inv.buyerTax || "", t: "g", ht: 0 },
+                    { v: inv.buyerName || "", m: inv.buyerName || "", t: "g", ht: 0 },
+                    { v: inv.totalBeforeTax || 0, m: formatCurrency(inv.totalBeforeTax), t: "n", ht: 2 },
+                    { v: inv.taxAmount || 0, m: formatCurrency(inv.taxAmount), t: "n", ht: 2 },
+                    { v: inv.totalAmount || 0, m: formatCurrency(inv.totalAmount), t: "n", ht: 2, bl: 1 }
+                ];
+                rowVals.forEach((cell, c) => {
+                    celldata1.push({
+                        r: r, c: c,
+                        v: {
+                            v: cell.v,
+                            m: cell.m,
+                            ct: { fa: cell.t === 'n' ? "#,##0" : "General", t: cell.t },
+                            ht: cell.ht !== undefined ? cell.ht : 0,
+                            vt: 1,
+                            bl: cell.bl || 0
+                        }
+                    });
+                });
+            });
+
+            // Sheet 2: Chi tiết hàng hóa
+            const headers2 = ["STT", "Số hóa đơn", "Ký hiệu", "Tên hàng hóa, dịch vụ", "ĐVT", "Số lượng", "Đơn giá", "Thành tiền", "Thuế suất", "Tiền thuế"];
+            const celldata2 = [];
+            
+            headers2.forEach((h, c) => {
+                celldata2.push({
+                    r: 0, c: c,
+                    v: {
+                        v: h, m: h, ct: { fa: "General", t: "g" },
+                        bg: "#e2e8f0", bl: 1, ht: 1, vt: 1
+                    }
+                });
+            });
+            
+            const items = filteredItems.length > 0 ? filteredItems : allItems;
+            items.forEach((it, idx) => {
+                const r = idx + 1;
+                const rowVals = [
+                    { v: idx + 1, m: String(idx + 1), t: "n", ht: 1 },
+                    { v: it.number || "", m: it.number || "", t: "g", ht: 1, bl: 1 },
+                    { v: it.series || "", m: it.series || "", t: "g", ht: 1 },
+                    { v: it.name || "", m: it.name || "", t: "g", ht: 0 },
+                    { v: it.unit || "", m: it.unit || "", t: "g", ht: 1 },
+                    { v: it.qty || 0, m: formatCurrency(it.qty), t: "n", ht: 2 },
+                    { v: it.price || 0, m: formatCurrency(it.price), t: "n", ht: 2 },
+                    { v: it.amount || 0, m: formatCurrency(it.amount), t: "n", ht: 2 },
+                    { v: it.taxRate || "", m: it.taxRate || "", t: "g", ht: 1 },
+                    { v: it.taxAmount || 0, m: formatCurrency(it.taxAmount), t: "n", ht: 2 }
+                ];
+                rowVals.forEach((cell, c) => {
+                    celldata2.push({
+                        r: r, c: c,
+                        v: {
+                            v: cell.v,
+                            m: cell.m,
+                            ct: { fa: cell.t === 'n' ? "#,##0" : "General", t: cell.t },
+                            ht: cell.ht !== undefined ? cell.ht : 0,
+                            vt: 1,
+                            bl: cell.bl || 0
+                        }
+                    });
+                });
+            });
+
+            return [
+                {
+                    name: "Bảng kê tổng hợp",
+                    index: 0,
+                    status: 1,
+                    order: 0,
+                    row: Math.max(invoices.length + 30, 60),
+                    column: 16,
+                    celldata: celldata1
+                },
+                {
+                    name: "Chi tiết hàng hóa",
+                    index: 1,
+                    status: 0,
+                    order: 1,
+                    row: Math.max(items.length + 30, 60),
+                    column: 16,
+                    celldata: celldata2
+                }
+            ];
+        }
+
+        function initLuckysheet() {
+            if (typeof luckysheet === 'undefined') {
+                console.warn("Luckysheet thư viện chưa sẵn sàng.");
+                return;
+            }
+            
+            const sheets = buildLuckysheetData();
+            
+            if (window.luckysheet && window.luckysheet.destroy) {
+                try { luckysheet.destroy(); } catch(e) {}
+            }
+            
+            try {
+                luckysheet.create({
+                    container: 'luckysheet',
+                    title: 'Bóc Tách Hóa Đơn TT78/NĐ123',
+                    lang: 'en',
+                    showinfobar: false,
+                    showsheetbar: true,
+                    showstatisticBar: true,
+                    showtoolbarConfig: {
+                        undo: true,
+                        redo: true,
+                        paintFormat: true,
+                        currency: true,
+                        percentage: true,
+                        numberDecrease: true,
+                        numberIncrease: true,
+                        font: true,
+                        fontSize: true,
+                        bold: true,
+                        italic: true,
+                        underline: true,
+                        textColor: true,
+                        fillColor: true,
+                        border: true,
+                        mergeCell: true,
+                        horizontalAlignMode: true,
+                        verticalAlignMode: true,
+                        textWrapMode: true,
+                        sort: true,
+                        filter: true,
+                        frozenMode: true,
+                        chart: false,
+                        postil: false,
+                        pivotTable: false,
+                        function: true,
+                        image: false
+                    },
+                    data: sheets
+                });
+                isLuckysheetInited = true;
+            } catch (err) {
+                console.error("Lỗi khi khởi tạo Luckysheet:", err);
+            }
+            
+            setTimeout(() => {
+                if (window.luckysheet && window.luckysheet.resize) {
+                    luckysheet.resize();
+                }
+            }, 80);
+        }
+
+        function loadDataToLuckysheet() {
+            if (allInvoices.length === 0) {
+                showToast("Chưa có hóa đơn nào được tải lên! Đang mở bảng tính trống.");
+                switchTab(4);
+                initLuckysheet();
+                return;
+            }
+            
+            switchTab(4);
+            initLuckysheet();
+            showToast(`Đã đổ thành công ${allInvoices.length} hóa đơn và ${allItems.length} mặt hàng vào Bảng tính trực tiếp Luckysheet!`);
+        }
+
+        // --- 6. XUẤT EXCEL MẶC ĐỊNH (SHEETJS 2 SHEET) ---
+        async function exportExcel() {
+            if(filteredInvoices.length === 0) {
+                alert("Không có dữ liệu hợp lệ để xuất Excel!");
+                return;
+            }
+            
+            try {
+                showLoading(true, "Đang tạo file Excel...");
+                await new Promise(r => setTimeout(r, 100));
+
+                const wb = XLSX.utils.book_new();
+
+                // Sheet 1: Bang_Ke_Tong_Hop
+                const ws1Data = [
+                    ["STT", "Đường Dẫn File", "Số Hóa Đơn", "Ký Hiệu", "Ngày Lập", "MST Bán", "Tên Đơn Vị Bán", "MST Mua", "Tên Đơn Vị Mua", "Tổng Tiền Chưa Thuế", "Tiền Thuế GTGT", "Tổng Thanh Toán"]
+                ];
+                
+                filteredInvoices.forEach((inv, idx) => {
+                    ws1Data.push([
+                        idx + 1, inv.fileName, inv.number, inv.series, formatDate(inv.date),
+                        inv.sellerTax, inv.sellerName, inv.buyerTax, inv.buyerName,
+                        inv.totalBeforeTax, inv.taxAmount, inv.totalAmount
+                    ]);
+                });
+                
+                const ws1 = XLSX.utils.aoa_to_sheet(ws1Data);
+                ws1['!cols'] = [{wch: 5}, {wch: 35}, {wch: 15}, {wch: 15}, {wch: 15}, {wch: 15}, {wch: 50}, {wch: 15}, {wch: 50}, {wch: 20}, {wch: 20}, {wch: 20}];
+                XLSX.utils.book_append_sheet(wb, ws1, "Bang_Ke_Tong_Hop");
+
+                // Sheet 2: Chi_Tiet_Hang_Hoa
+                const ws2Data = [
+                    ["STT", "Số Hóa Đơn", "Ký Hiệu", "Ngày Lập", "Tên Đơn Vị Bán", "Tên Hàng Hóa/Dịch Vụ", "ĐVT", "Số Lượng", "Đơn Giá", "Thành Tiền Chưa Thuế", "Thuế Suất", "Tiền Thuế"]
+                ];
+                
+                filteredItems.forEach((item, idx) => {
+                    ws2Data.push([
+                        idx + 1, item.number, item.series, formatDate(item.date), item.sellerName,
+                        item.name, item.unit, item.qty, item.price, item.amount, item.taxRate, item.taxAmount
+                    ]);
+                });
+                
+                const ws2 = XLSX.utils.aoa_to_sheet(ws2Data);
+                ws2['!cols'] = [{wch: 5}, {wch: 15}, {wch: 15}, {wch: 15}, {wch: 50}, {wch: 50}, {wch: 10}, {wch: 10}, {wch: 15}, {wch: 20}, {wch: 10}, {wch: 15}];
+                XLSX.utils.book_append_sheet(wb, ws2, "Chi_Tiet_Hang_Hoa");
+
+                const defaultFileName = "Bang_Ke_Hoa_Don_XML.xlsx";
+
+                if (window.showSaveFilePicker) {
+                    try {
+                        const excelBuffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+                        const blob = new Blob([excelBuffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+                        
+                        const handle = await window.showSaveFilePicker({
+                            suggestedName: defaultFileName,
+                            types: [{
+                                description: 'Excel Workbook',
+                                accept: { 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'] },
+                            }],
+                        });
+                        const writable = await handle.createWritable();
+                        await writable.write(blob);
+                        await writable.close();
+                    } catch (err) {
+                        if (err.name !== 'AbortError') throw err;
+                    }
+                } else {
+                    XLSX.writeFile(wb, defaultFileName);
+                }
+                
+                showLoading(false);
+                showToast("Đã xuất file Excel (.xlsx) thành công!");
+
+            } catch (e) {
+                showLoading(false);
+                alert("Đã xảy ra lỗi khi xuất Excel: " + e.message);
+            }
+        }
+
+        // --- 7. TRA CỨU HÓA ĐƠN TRACUUHOADON.VN QUA BASE64 HASH ---
+        async function handleLookupClick(idx) {
+            const inv = filteredInvoices[idx];
+            if (!inv) return;
+            
+            inv.isViewed = true;
+            const tr = document.getElementById(`row-inv-${idx}`);
+            if (tr) {
+                tr.style.backgroundColor = '#f0fdf4';
+                const badge = document.getElementById(`badge-inv-${idx}`);
+                if (badge) badge.style.display = 'block';
+            }
+            
+            // Mã hóa XML sang Base64 chuẩn UTF-8
+            const bytes = new TextEncoder().encode(inv.xmlContent);
+            const binString = Array.from(bytes, (byte) => String.fromCodePoint(byte)).join("");
+            const base64Xml = btoa(binString);
+            
+            const encodedFileName = encodeURIComponent(inv.fileName || "hoadon.xml");
+            const targetUrl = `https://tracuuhoadon.vn/#/?auto_xml=${encodeURIComponent(base64Xml)}&file_name=${encodedFileName}`;
+            
+            showToast("Đang chuyển hướng sang tracuuhoadon.vn...");
+            setTimeout(() => {
+                window.open(targetUrl, '_blank');
+            }, 300);
+        }
+
+        // --- 8. DYNAMIC COLUMN FORMULA & ADVANCED MAPPING ENGINE ---
+        let mappingSortable = null;
+
+        const XML_FIELDS = [
+            { value: "item_name", label: "Tên hàng hóa / dịch vụ" },
+            { value: "item_unit", label: "Đơn vị tính" },
+            { value: "item_qty", label: "Số lượng" },
+            { value: "item_price", label: "Đơn giá" },
+            { value: "item_amount", label: "Thành tiền chưa thuế" },
+            { value: "item_taxRate", label: "Thuế suất" },
+            { value: "item_taxAmount", label: "Tiền thuế GTGT" },
+            { value: "inv_number", label: "Số Hóa Đơn" },
+            { value: "inv_series", label: "Ký Hiệu" },
+            { value: "inv_date", label: "Ngày Lập (DD/MM/YYYY)" },
+            { value: "seller_tax", label: "MST Bên Bán" },
+            { value: "seller_name", label: "Tên Đơn Vị Bán" },
+            { value: "buyer_tax", label: "MST Bên Mua" },
+            { value: "buyer_name", label: "Tên Đơn Vị Mua" }
+        ];
+
+        const FORMULA_TAGS = [
+            { tag: "{TenHang}", label: "+ Tên Hàng", type: "var" },
+            { tag: "{DVT}", label: "+ ĐVT", type: "var" },
+            { tag: "{SoLuong}", label: "+ Số Lượng", type: "var" },
+            { tag: "{DonGia}", label: "+ Đơn Giá", type: "var" },
+            { tag: "{ThanhTien}", label: "+ Thành Tiền", type: "var" },
+            { tag: "{ThueSuat}", label: "+ Thuế Suất", type: "var" },
+            { tag: "{TienThue}", label: "+ Tiền Thuế", type: "var" },
+            { tag: "{SoHD}", label: "+ Số HĐ", type: "var" },
+            { tag: "{KyHieu}", label: "+ Ký Hiệu", type: "var" },
+            { tag: "{NgayLap}", label: "+ Ngày Lập", type: "var" },
+            { tag: "{MSTBan}", label: "+ MST Bán", type: "var" },
+            { tag: "{TenBan}", label: "+ Tên Bán", type: "var" },
+            { tag: "{MSTMua}", label: "+ MST Mua", type: "var" },
+            { tag: "{TenMua}", label: "+ Tên Mua", type: "var" },
+            { tag: "{STT}", label: "+ STT", type: "var" },
+            { tag: " * 1.15", label: "+ * 1.15 (Lãi 15%)", type: "math" },
+            { tag: " + {TienThue}", label: "+ + Tiền Thuế", type: "math" },
+            { tag: " + \"_\" + ", label: "+ Ghép \"_\"", type: "math" },
+            { tag: "ROUND({DonGia} * 1.2, 0)", label: "ROUND(...)", type: "fn" },
+            { tag: "UPPER({TenHang})", label: "UPPER(...)", type: "fn" },
+            { tag: "LOWER({TenHang})", label: "LOWER(...)", type: "fn" },
+            { tag: "IF({ThueSuat} > 0, \"Có VAT\", \"KCT\")", label: "IF(...)", type: "fn" }
+        ];
+
+        const DEFAULT_PRESETS = {
+            'preset_sapo': {
+                name: 'Mẫu Sapo (Tự Tạo Mã SKU & Giá Bán Lẻ +15%)',
+                columns: [
+                    { headerName: 'Mã sản phẩm (*)', type: 'formula', value: '{KyHieu} + "_" + {SoHD} + "_" + {STT}' },
+                    { headerName: 'Tên sản phẩm (*)', type: 'xml', value: 'item_name' },
+                    { headerName: 'Đơn vị tính', type: 'xml', value: 'item_unit' },
+                    { headerName: 'Số lượng', type: 'xml', value: 'item_qty' },
+                    { headerName: 'Giá nhập', type: 'xml', value: 'item_price' },
+                    { headerName: 'Giá bán lẻ (+15%)', type: 'formula', value: 'ROUND({DonGia} * 1.15, 0)' },
+                    { headerName: 'Tổng tiền có VAT', type: 'formula', value: '{ThanhTien} + {TienThue}' }
+                ]
+            },
+            'preset_kiotviet': {
+                name: 'Mẫu KiotViet (Nhập Hàng Ghép Tên & Barcode)',
+                columns: [
+                    { headerName: 'Mã vạch / Barcode', type: 'formula', value: '{MSTBan} + {SoHD}' },
+                    { headerName: 'Tên Hàng Hóa', type: 'formula', value: '{TenHang} + " (" + {DVT} + ")"' },
+                    { headerName: 'Số lượng', type: 'xml', value: 'item_qty' },
+                    { headerName: 'Đơn giá nhập', type: 'xml', value: 'item_price' },
+                    { headerName: 'Thành tiền', type: 'xml', value: 'item_amount' },
+                    { headerName: 'Ghi chú', type: 'static', value: 'HĐĐT' }
+                ]
+            },
+            'preset_misa': {
+                name: 'Mẫu MISA (Nhập Kho & Hạch Toán)',
+                columns: [
+                    { headerName: 'Diễn giải', type: 'formula', value: '"Nhập hàng HĐ " + {SoHD} + " - " + {TenBan}' },
+                    { headerName: 'Mã hàng', type: 'formula', value: '"VT_" + {STT}' },
+                    { headerName: 'Tên hàng', type: 'xml', value: 'item_name' },
+                    { headerName: 'ĐVT', type: 'xml', value: 'item_unit' },
+                    { headerName: 'Số lượng', type: 'xml', value: 'item_qty' },
+                    { headerName: 'Đơn giá', type: 'xml', value: 'item_price' },
+                    { headerName: 'Tiền hàng', type: 'xml', value: 'item_amount' },
+                    { headerName: 'Thuế GTGT', type: 'xml', value: 'item_taxAmount' },
+                    { headerName: 'Tổng thanh toán', type: 'formula', value: '{ThanhTien} + {TienThue}' }
+                ]
+            },
+            'preset_thue': {
+                name: 'Mẫu Bảng Kê Chi Tiết Thuế GTGT',
+                columns: [
+                    { headerName: 'STT', type: 'formula', value: '{STT}' },
+                    { headerName: 'Số Hóa Đơn', type: 'xml', value: 'inv_number' },
+                    { headerName: 'Ký Hiệu', type: 'xml', value: 'inv_series' },
+                    { headerName: 'Ngày Lập', type: 'xml', value: 'inv_date' },
+                    { headerName: 'Tên Người Bán', type: 'xml', value: 'seller_name' },
+                    { headerName: 'MST Người Bán', type: 'xml', value: 'seller_tax' },
+                    { headerName: 'Mặt Hàng', type: 'xml', value: 'item_name' },
+                    { headerName: 'Doanh Số Chưa Thuế', type: 'xml', value: 'item_amount' },
+                    { headerName: 'Thuế Suất', type: 'xml', value: 'item_taxRate' },
+                    { headerName: 'Tiền Thuế GTGT', type: 'xml', value: 'item_taxAmount' },
+                    { headerName: 'Tổng Thanh Toán', type: 'formula', value: '{ThanhTien} + {TienThue}' }
+                ]
+            }
+        };
+
+        let savedPresets = {};
+        let currentColumns = [];
+
+        function evaluateFormula(formula, item, index) {
+            if (!formula || typeof formula !== 'string') return '';
+            
+            const context = {
+                SoHD: item.number || '',
+                KyHieu: item.series || '',
+                NgayLap: formatDate(item.date) || '',
+                MSTBan: item.sellerTax || '',
+                TenBan: item.sellerName || '',
+                MSTMua: item.buyerTax || '',
+                TenMua: item.buyerName || '',
+                TenHang: item.name || '',
+                DVT: item.unit || '',
+                SoLuong: Number(item.qty) || 0,
+                SL: Number(item.qty) || 0,
+                DonGia: Number(item.price) || 0,
+                DG: Number(item.price) || 0,
+                ThanhTien: Number(item.amount) || 0,
+                TT: Number(item.amount) || 0,
+                ThueSuat: !isNaN(parseFloat(item.taxRate)) ? parseFloat(item.taxRate) : (item.taxRate || 0),
+                TienThue: Number(item.taxAmount) || 0,
+                STT: index + 1
+            };
+
+            const ROUND = (v, d = 0) => {
+                const factor = Math.pow(10, d);
+                return Math.round((Number(v) || 0) * factor) / factor;
+            };
+            const UPPER = (s) => String(s !== undefined && s !== null ? s : '').toUpperCase();
+            const LOWER = (s) => String(s !== undefined && s !== null ? s : '').toLowerCase();
+            const TRIM = (s) => String(s !== undefined && s !== null ? s : '').trim();
+            const IF = (cond, a, b) => cond ? a : b;
+            const ABS = (v) => Math.abs(Number(v) || 0);
+            const CEIL = (v) => Math.ceil(Number(v) || 0);
+            const FLOOR = (v) => Math.floor(Number(v) || 0);
+            const CONCAT = (...args) => args.map(a => String(a !== undefined && a !== null ? a : '')).join('');
+
+            try {
+                const transformed = formula.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, key) => {
+                    if (key in context) {
+                        return `context['${key}']`;
+                    }
+                    return `""`;
+                });
+
+                const fn = new Function('context', 'ROUND', 'UPPER', 'LOWER', 'TRIM', 'IF', 'ABS', 'CEIL', 'FLOOR', 'CONCAT', `
+                    "use strict";
+                    return (${transformed});
+                `);
+                const result = fn(context, ROUND, UPPER, LOWER, TRIM, IF, ABS, CEIL, FLOOR, CONCAT);
+                if (result !== null && result !== undefined && !Number.isNaN(result)) {
+                    return result;
+                }
+            } catch(e) {}
+
+            return formula.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, key) => {
+                return key in context ? context[key] : '';
+            });
+        }
+
+        function initExportModal() {
+            try {
+                const stored = localStorage.getItem('XML_INVOICE_PRESETS');
+                if (stored) {
+                    savedPresets = JSON.parse(stored);
+                }
+            } catch(e) {}
+            renderPresetOptions();
+            if (Object.keys(DEFAULT_PRESETS).length > 0) {
+                document.getElementById('preset-select').value = 'preset_sapo';
+                loadSelectedPreset();
+            } else {
+                addMappingColumn();
+            }
+        }
+
+        function renderPresetOptions() {
+            const select = document.getElementById('preset-select');
+            let html = '<optgroup label="Mẫu Hệ Thống">';
+            for (const [key, preset] of Object.entries(DEFAULT_PRESETS)) {
+                html += `<option value="${key}">${preset.name}</option>`;
+            }
+            html += '</optgroup><optgroup label="Mẫu Của Bạn (Lưu Trữ)">';
+            for (const [key, preset] of Object.entries(savedPresets)) {
+                html += `<option value="${key}">${preset.name}</option>`;
+            }
+            html += '</optgroup>';
+            select.innerHTML = html;
+        }
+
+        function loadSelectedPreset() {
+            const val = document.getElementById('preset-select').value;
+            let preset = DEFAULT_PRESETS[val] || savedPresets[val];
+            if (preset) {
+                currentColumns = JSON.parse(JSON.stringify(preset.columns));
+                renderMappingTable();
+                renderLivePreview();
+            }
+        }
+
+        function saveCurrentPreset() {
+            const name = prompt("Nhập tên cho mẫu này (Ví dụ: Mẫu Bán Hàng Sapo Riêng):");
+            if (!name || !name.trim()) return;
+            const key = 'custom_' + Date.now();
+            savedPresets[key] = {
+                name: name.trim(),
+                columns: JSON.parse(JSON.stringify(currentColumns))
+            };
+            localStorage.setItem('XML_INVOICE_PRESETS', JSON.stringify(savedPresets));
+            renderPresetOptions();
+            document.getElementById('preset-select').value = key;
+            showToast("Đã lưu mẫu thành công vào bộ nhớ trình duyệt!");
+        }
+
+        function deleteCurrentPreset() {
+            const val = document.getElementById('preset-select').value;
+            if (DEFAULT_PRESETS[val]) {
+                alert("Không thể xóa mẫu mặc định của hệ thống.");
+                return;
+            }
+            if (confirm("Bạn có chắc muốn xóa mẫu này?")) {
+                delete savedPresets[val];
+                localStorage.setItem('XML_INVOICE_PRESETS', JSON.stringify(savedPresets));
+                renderPresetOptions();
+                document.getElementById('preset-select').selectedIndex = 0;
+                loadSelectedPreset();
+                showToast("Đã xóa mẫu thành công!");
+            }
+        }
+
+        function openExportModal() {
+            document.getElementById('export-modal').classList.remove('hidden');
+            if (currentColumns.length === 0) {
+                initExportModal();
+            } else {
+                renderMappingTable();
+                renderLivePreview();
+            }
+            if (window.lucide) lucide.createIcons();
+        }
+
+        function closeExportModal() {
+            document.getElementById('export-modal').classList.add('hidden');
+        }
+
+        function insertTagIntoFormula(colIdx, tag) {
+            const input = document.getElementById(`formula-input-${colIdx}`);
+            if (!input) {
+                currentColumns[colIdx].value = (currentColumns[colIdx].value || '') + tag;
+                renderMappingTable();
+                renderLivePreview();
+                return;
+            }
+            
+            const start = input.selectionStart !== null ? input.selectionStart : input.value.length;
+            const end = input.selectionEnd !== null ? input.selectionEnd : input.value.length;
+            const currentVal = input.value;
+            const newVal = currentVal.substring(0, start) + tag + currentVal.substring(end);
+            
+            input.value = newVal;
+            currentColumns[colIdx].value = newVal;
+            
+            input.focus();
+            const newPos = start + tag.length;
+            input.setSelectionRange(newPos, newPos);
+            
+            renderLivePreview();
+        }
+
+        function renderMappingTable() {
+            const tbody = document.getElementById('mapping-tbody');
+            if (!tbody) return;
+            tbody.innerHTML = '';
+            
+            currentColumns.forEach((col, idx) => {
+                const tr = document.createElement('tr');
+                tr.setAttribute('data-index', idx);
+                
+                let sourceHtml = '';
+                if (col.type === 'xml') {
+                    sourceHtml = `
+                        <select class="select-input" onchange="updateColumn(${idx}, 'value', this.value)">
+                            ${XML_FIELDS.map(f => `<option value="${f.value}" ${col.value === f.value ? 'selected' : ''}>${f.label}</option>`).join('')}
+                        </select>
+                    `;
+                } else if (col.type === 'static') {
+                    sourceHtml = `
+                        <input type="text" placeholder="Nhập giá trị cố định (ví dụ: Có, Hàng Hóa)..." value="${col.value !== undefined ? col.value : ''}" oninput="updateColumn(${idx}, 'value', this.value, true)">
+                    `;
+                } else if (col.type === 'formula') {
+                    const pillsHtml = FORMULA_TAGS.map(item => {
+                        let cls = 'pill-btn';
+                        if (item.type === 'fn') cls += ' fn';
+                        else if (item.type === 'math') cls += ' math';
+                        const escapedTag = item.tag.replace(/"/g, '&quot;');
+                        return `<button type="button" class="${cls}" draggable="true" ondragstart="event.dataTransfer.setData('text/plain', '${escapedTag}')" onclick="insertTagIntoFormula(${idx}, '${escapedTag}')" title="Kéo thả hoặc nhấp để chèn vào công thức">${item.label}</button>`;
+                    }).join('');
+
+                    sourceHtml = `
+                        <div>
+                            <input type="text" id="formula-input-${idx}" class="text-mono" placeholder="Ví dụ: {DonGia} * 1.15 hoặc {KyHieu} + '_' + {SoHD}" value="${col.value !== undefined ? col.value : ''}" oninput="updateColumn(${idx}, 'value', this.value, true)" ondrop="setTimeout(() => updateColumn(${idx}, 'value', this.value, true), 10)">
+                            <div class="pill-group">
+                                ${pillsHtml}
+                            </div>
+                            <div class="formula-hint">Nhấp hoặc Kéo-thả thẻ vào ô để ghép công thức tính toán linh hoạt.</div>
+                        </div>
+                    `;
+                }
+                
+                tr.innerHTML = `
+                    <td style="text-align: center; vertical-align: middle;">
+                        <div class="drag-handle" title="Kéo thả chuột để đổi thứ tự cột">
+                            <i data-lucide="grip-vertical" style="width: 14px; height: 14px;"></i>
+                            <span style="font-weight: 600; font-size: 12px; color: var(--slate-500);">${idx + 1}</span>
+                        </div>
+                    </td>
+                    <td>
+                        <input type="text" value="${col.headerName || ''}" placeholder="Tên tiêu đề cột..." oninput="updateColumn(${idx}, 'headerName', this.value, true)">
+                    </td>
+                    <td>
+                        <select class="select-input" onchange="updateColumn(${idx}, 'type', this.value)">
+                            <option value="xml" ${col.type === 'xml' ? 'selected' : ''}>Cột trích xuất từ XML</option>
+                            <option value="static" ${col.type === 'static' ? 'selected' : ''}>Giá trị cố định</option>
+                            <option value="formula" ${col.type === 'formula' ? 'selected' : ''}>Công thức tùy biến (Formula)</option>
+                        </select>
+                    </td>
+                    <td>${sourceHtml}</td>
+                    <td style="text-align: center; vertical-align: middle;">
+                        <button type="button" onclick="removeColumn(${idx})" style="background: transparent; border: none; color: #dc2626; cursor: pointer; padding: 4px;" title="Xóa cột"><i data-lucide="trash-2" style="width: 16px; height: 16px;"></i></button>
+                    </td>
+                `;
+                tbody.appendChild(tr);
+            });
+
+            // Khởi tạo SortableJS kéo thả sắp xếp cột
+            if (typeof Sortable !== 'undefined') {
+                if (mappingSortable) {
+                    mappingSortable.destroy();
+                }
+                mappingSortable = new Sortable(tbody, {
+                    handle: '.drag-handle',
+                    animation: 160,
+                    ghostClass: 'sortable-ghost',
+                    onEnd: function (evt) {
+                        const oldIndex = evt.oldIndex;
+                        const newIndex = evt.newIndex;
+                        if (oldIndex !== undefined && newIndex !== undefined && oldIndex !== newIndex) {
+                            const movedItem = currentColumns.splice(oldIndex, 1)[0];
+                            currentColumns.splice(newIndex, 0, movedItem);
+                            renderMappingTable();
+                            renderLivePreview();
+                        }
+                    }
+                });
+            }
+
+            if (window.lucide) lucide.createIcons();
+        }
+
+        function updateColumn(idx, field, value, skipReRender = false) {
+            if (!currentColumns[idx]) return;
+            currentColumns[idx][field] = value;
+            if (field === 'type') {
+                if (value === 'xml') {
+                    currentColumns[idx].value = XML_FIELDS[0].value;
+                } else if (value === 'formula') {
+                    currentColumns[idx].value = '{TenHang}';
+                } else {
+                    currentColumns[idx].value = '';
+                }
+                renderMappingTable();
+            } else if (!skipReRender) {
+                renderMappingTable();
+            }
+            renderLivePreview();
+        }
+
+        function removeColumn(idx) {
+            currentColumns.splice(idx, 1);
+            renderMappingTable();
+            renderLivePreview();
+        }
+
+        function addMappingColumn() {
+            currentColumns.push({ headerName: 'Cột mới', type: 'xml', value: XML_FIELDS[0].value });
+            renderMappingTable();
+            renderLivePreview();
+        }
+
+        function generateCustomExportData(limit = 0) {
+            const data = [];
+            const headers = currentColumns.map(c => c.headerName || 'Không tên');
+            data.push(headers);
+            
+            if (filteredItems.length === 0) return data;
+            const maxRows = limit > 0 ? Math.min(limit, filteredItems.length) : filteredItems.length;
+            
+            for (let i = 0; i < maxRows; i++) {
+                const item = filteredItems[i];
+                const row = currentColumns.map(col => {
+                    if (col.type === 'static') {
+                        return col.value !== undefined ? col.value : '';
+                    } else if (col.type === 'formula') {
+                        return evaluateFormula(col.value, item, i);
+                    } else {
+                        switch (col.value) {
+                            case 'item_name': return item.name || '';
+                            case 'item_unit': return item.unit || '';
+                            case 'item_qty': return item.qty !== undefined ? item.qty : '';
+                            case 'item_price': return item.price !== undefined ? item.price : '';
+                            case 'item_amount': return item.amount !== undefined ? item.amount : '';
+                            case 'item_taxRate': return item.taxRate || '';
+                            case 'item_taxAmount': return item.taxAmount !== undefined ? item.taxAmount : '';
+                            case 'inv_number': return item.number || '';
+                            case 'inv_series': return item.series || '';
+                            case 'inv_date': return formatDate(item.date);
+                            case 'seller_tax': return item.sellerTax || '';
+                            case 'seller_name': return item.sellerName || '';
+                            case 'buyer_tax': return item.buyerTax || ''; 
+                            case 'buyer_name': return item.buyerName || '';
+                            default: return '';
+                        }
+                    }
+                });
+                data.push(row);
+            }
+            return data;
+        }
+
+        function renderLivePreview() {
+            const container = document.getElementById('preview-container');
+            if (!container) return;
+            
+            if (filteredItems.length === 0) {
+                container.innerHTML = '<div style="color: var(--slate-500); text-align: center; padding: 10px;">Chưa có hóa đơn nào được tải lên để hiển thị dữ liệu xem trước.</div>';
+                return;
+            }
+            
+            if (currentColumns.length === 0) {
+                container.innerHTML = '<div style="color: var(--slate-500); text-align: center; padding: 10px;">Vui lòng thêm ít nhất 1 cột vào bảng đối chiếu.</div>';
+                return;
+            }
+            
+            const data = generateCustomExportData(5);
+            let html = '<div style="font-weight: 600; font-size: 13px; color: var(--ink); margin-bottom: 8px; display: flex; align-items: center; gap: 6px;"><i data-lucide="eye" style="width: 15px; height: 15px; color: var(--blue-600);"></i> Xem trước kết quả tính toán (5 dòng đầu tiên):</div>';
+            html += '<table class="preview-table"><thead><tr>';
+            data[0].forEach(th => {
+                html += `<th>${th}</th>`;
+            });
+            html += '</tr></thead><tbody>';
+            
+            for (let i = 1; i < data.length; i++) {
+                html += '<tr>';
+                data[i].forEach(td => {
+                    const displayVal = (td !== undefined && td !== null) ? td : '';
+                    html += `<td>${displayVal}</td>`;
+                });
+                html += '</tr>';
+            }
+            html += '</tbody></table>';
+            
+            container.innerHTML = html;
+            if (window.lucide) lucide.createIcons();
+        }
+
+        async function executeCustomExport() {
+            if(filteredItems.length === 0) {
+                alert("Không có dữ liệu để xuất!");
+                return;
+            }
+            if (currentColumns.length === 0) {
+                alert("Vui lòng cấu hình ít nhất 1 cột.");
+                return;
+            }
+            
+            showLoading(true, "Đang áp dụng công thức và tạo file Excel...");
+            await new Promise(r => setTimeout(r, 100));
+
+            try {
+                const data = generateCustomExportData(0);
+                const wb = XLSX.utils.book_new();
+                const ws = XLSX.utils.aoa_to_sheet(data);
+                ws['!cols'] = currentColumns.map(() => ({wch: 22}));
+                XLSX.utils.book_append_sheet(wb, ws, "Tuy_Chinh");
+
+                const defaultFileName = "Bang_Ke_Hoa_Don_Tuy_Chinh.xlsx";
+                if (window.showSaveFilePicker) {
+                    try {
+                        const excelBuffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+                        const blob = new Blob([excelBuffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+                        const handle = await window.showSaveFilePicker({
+                            suggestedName: defaultFileName,
+                            types: [{ description: 'Excel Workbook', accept: { 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'] } }],
+                        });
+                        const writable = await handle.createWritable();
+                        await writable.write(blob);
+                        await writable.close();
+                    } catch (err) {
+                        if (err.name !== 'AbortError') throw err;
+                    }
+                } else {
+                    XLSX.writeFile(wb, defaultFileName);
+                }
+                showToast("Đã xuất file Excel theo mẫu tùy chỉnh thành công!");
+            } catch (e) {
+                alert("Lỗi xuất Excel: " + e.message);
+            }
+            showLoading(false);
+            closeExportModal();
+        }
+
+        // --- 9. XUẤT VÀ NHẬP MẪU CẤU HÌNH (PORTABLE JSON) ---
+        function exportPresetsToFile() {
+            try {
+                let storedPresets = savedPresets;
+                try {
+                    const raw = localStorage.getItem('XML_INVOICE_PRESETS');
+                    if (raw) storedPresets = JSON.parse(raw);
+                } catch(e) {}
+
+                const payload = {
+                    appName: "Trình Bóc Tách Hóa Đơn Điện Tử XML (TT78/NĐ123)",
+                    fileType: "MAPPING_PRESET_PROFILES",
+                    version: "2.0",
+                    exportedAt: new Date().toISOString(),
+                    defaultPresets: DEFAULT_PRESETS,
+                    savedPresets: storedPresets,
+                    currentColumns: currentColumns
+                };
+
+                const jsonStr = JSON.stringify(payload, null, 2);
+                const blob = new Blob([jsonStr], { type: "application/json;charset=utf-8" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = "Mau_Cau_Hinh_Hoa_Don.json";
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+                showToast("Đã tải file Mau_Cau_Hinh_Hoa_Don.json về máy!");
+            } catch(err) {
+                alert("Lỗi khi xuất mẫu ra file JSON: " + err.message);
+            }
+        }
+
+        function importPresetsFromFile(event) {
+            const file = event.target.files && event.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                try {
+                    const content = e.target.result;
+                    const parsed = JSON.parse(content);
+
+                    let newPresets = {};
+                    if (parsed && typeof parsed === 'object') {
+                        if (parsed.savedPresets && typeof parsed.savedPresets === 'object') {
+                            newPresets = parsed.savedPresets;
+                        } else if (parsed.presets && typeof parsed.presets === 'object') {
+                            newPresets = parsed.presets;
+                        } else {
+                            const keys = Object.keys(parsed);
+                            const isDirectPresetMap = keys.some(k => parsed[k] && parsed[k].columns);
+                            if (isDirectPresetMap) newPresets = parsed;
+                        }
+                    }
+
+                    const importedCount = Object.keys(newPresets).length;
+                    if (importedCount === 0 && (!parsed.currentColumns || !Array.isArray(parsed.currentColumns))) {
+                        throw new Error("File JSON không đúng cấu trúc mẫu cấu hình hóa đơn.");
+                    }
+
+                    savedPresets = { ...savedPresets, ...newPresets };
+                    localStorage.setItem('XML_INVOICE_PRESETS', JSON.stringify(savedPresets));
+
+                    if (parsed.currentColumns && Array.isArray(parsed.currentColumns) && parsed.currentColumns.length > 0) {
+                        currentColumns = JSON.parse(JSON.stringify(parsed.currentColumns));
+                        renderMappingTable();
+                        renderLivePreview();
+                    }
+
+                    renderPresetOptions();
+                    
+                    const firstImportedKey = Object.keys(newPresets)[0];
+                    if (firstImportedKey) {
+                        document.getElementById('preset-select').value = firstImportedKey;
+                        loadSelectedPreset();
+                    }
+
+                    showToast(`✓ Đã nhập thành công ${importedCount} mẫu cấu hình từ file .json!`);
+                } catch(err) {
+                    alert("Lỗi đọc file cấu hình: " + err.message);
+                } finally {
+                    event.target.value = '';
+                }
+            };
+            reader.readAsText(file);
+        }
+
+        // --- 10. TOAST NOTIFICATION UTILS ---
+        function showToast(msg) {
+            showToastHtml(`<span>${msg}</span>`);
+        }
+
+        function showToastHtml(htmlContent) {
+            let toast = document.getElementById('custom-toast');
+            if (!toast) {
+                toast = document.createElement('div');
+                toast.id = 'custom-toast';
+                toast.style.cssText = 'position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #0f172a; color: white; padding: 10px 20px; border-radius: 8px; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.3); font-weight: 500; font-size: 13px; z-index: 9999; transition: opacity 0.25s, transform 0.25s; opacity: 0; pointer-events: auto; display: flex; align-items: center; gap: 10px;';
+                document.body.appendChild(toast);
+            }
+            toast.innerHTML = `
+                <i data-lucide="check-circle" style="width: 16px; height: 16px; color: #10b981; flex-shrink: 0;"></i>
+                <div style="display: flex; align-items: center;">${htmlContent}</div>
+            `;
+            if (window.lucide) lucide.createIcons();
+            
+            toast.style.opacity = '1';
+            toast.style.transform = 'translateX(-50%) translateY(0)';
+            
+            clearTimeout(window.toastTimeout);
+            window.toastTimeout = setTimeout(() => { 
+                toast.style.opacity = '0'; 
+                toast.style.transform = 'translateX(-50%) translateY(10px)';
+            }, 4500);
+        }
+    </script>
+</body>
+</html>

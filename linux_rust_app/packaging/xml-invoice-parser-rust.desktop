@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Trình Bóc Tách Hóa Đơn XML TT78
+GenericName=Vietnamese Electronic Invoice Parser
+Comment=Phần mềm bóc tách hóa đơn điện tử XML TT78/NĐ123 (Native Rust Ubuntu 24.04 • Offline UI)
+Exec=xml-invoice-parser-rust %F
+Icon=xml-invoice-parser-rust
+Terminal=false
+Categories=Office;Finance;Utility;
+MimeType=application/xml;text/xml;application/zip;
+StartupWMClass=xml-invoice-parser-rust

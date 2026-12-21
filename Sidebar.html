@@ -1,0 +1,906 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bóc Tách Hóa Đơn XML</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Roboto+Mono:wght@400;500;600&display=swap');
+        
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background-color: #f8fafc;
+            color: #0f172a;
+            user-select: none;
+        }
+
+        .mono {
+            font-family: 'Roboto Mono', monospace;
+        }
+
+        /* Tùy biến thanh cuộn mượt mà */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #f1f5f9;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 9999px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+
+        .drag-active {
+            border-color: #2563eb !important;
+            background-color: #eff6ff !important;
+        }
+
+        /* Toast notification */
+        #toast {
+            transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.3s ease;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col text-sm">
+
+    <!-- HEADER -->
+    <header class="bg-white border-b border-slate-200 px-4 py-3 sticky top-0 z-30 flex items-center justify-between shadow-sm">
+        <div class="flex items-center gap-2">
+            <div class="w-8 h-8 rounded-lg bg-emerald-600 flex items-center justify-center text-white shadow-sm shadow-emerald-200">
+                <i data-lucide="file-spreadsheet" class="w-5 h-5"></i>
+            </div>
+            <div>
+                <h1 class="text-sm font-bold text-slate-800 leading-tight">XML TO SHEETS</h1>
+                <p class="text-[11px] text-slate-500 font-medium">Bóc Tách Hóa Đơn TT78 & NĐ123</p>
+            </div>
+        </div>
+        <div class="flex items-center gap-1.5">
+            <button onclick="switchTab('tab-upload')" id="nav-upload" class="px-2.5 py-1 text-xs font-semibold rounded-md bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition">
+                Thu Thập
+            </button>
+            <button onclick="switchTab('tab-mapping')" id="nav-mapping" class="px-2.5 py-1 text-xs font-medium rounded-md text-slate-600 hover:bg-slate-100 transition">
+                Cấu Hình Cột
+            </button>
+        </div>
+    </header>
+
+    <!-- MAIN CONTAINER -->
+    <main class="flex-1 p-3 flex flex-col gap-3 overflow-y-auto">
+
+        <!-- TAB 1: THU THẬP & BÓC TÁCH XML -->
+        <section id="tab-upload" class="flex flex-col gap-3">
+            
+            <!-- VÙNG TẢI FILE KÉO THẢ & CHỌN THƯ MỤC -->
+            <div id="drop-zone" class="bg-white border-2 border-dashed border-slate-300 rounded-xl p-4 text-center hover:border-emerald-500 hover:bg-emerald-50/40 transition-all cursor-pointer group shadow-sm">
+                <input type="file" id="file-input" multiple accept=".xml" class="hidden" onchange="handleFileSelect(event)">
+                <input type="file" id="folder-input" webkitdirectory directory multiple class="hidden" onchange="handleFileSelect(event)">
+                
+                <div class="w-10 h-10 mx-auto rounded-full bg-slate-100 text-slate-600 flex items-center justify-center mb-2 group-hover:bg-emerald-100 group-hover:text-emerald-700 transition">
+                    <i data-lucide="upload-cloud" class="w-5 h-5"></i>
+                </div>
+                <p class="text-xs font-semibold text-slate-700 mb-0.5">Kéo thả tệp XML hóa đơn vào đây</p>
+                <p class="text-[11px] text-slate-500 mb-3">Hỗ trợ MISA, VNPT, Viettel, BKAV, EasyInvoice...</p>
+                
+                <div class="flex items-center justify-center gap-2">
+                    <button type="button" onclick="document.getElementById('file-input').click()" class="inline-flex items-center gap-1 px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-medium transition shadow-sm">
+                        <i data-lucide="file-plus" class="w-3.5 h-3.5"></i> Chọn Tệp
+                    </button>
+                    <button type="button" onclick="document.getElementById('folder-input').click()" class="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-medium transition">
+                        <i data-lucide="folder" class="w-3.5 h-3.5"></i> Chọn Thư Mục
+                    </button>
+                </div>
+            </div>
+
+            <!-- THANH THỐNG KÊ REALTIME (KHỬ TRÙNG LẶP & ĐẾM DÒNG) -->
+            <div class="grid grid-cols-4 gap-2">
+                <div class="bg-white border border-slate-200 rounded-lg p-2 text-center shadow-sm">
+                    <span class="text-[10px] font-semibold text-slate-500 block uppercase">Đã Quét</span>
+                    <span id="stat-scanned" class="text-base font-bold text-slate-800 mono">0</span>
+                </div>
+                <div class="bg-white border border-slate-200 rounded-lg p-2 text-center shadow-sm">
+                    <span class="text-[10px] font-semibold text-emerald-600 block uppercase">Hợp Lệ</span>
+                    <span id="stat-valid" class="text-base font-bold text-emerald-600 mono">0</span>
+                </div>
+                <div class="bg-white border border-slate-200 rounded-lg p-2 text-center shadow-sm">
+                    <span class="text-[10px] font-semibold text-amber-600 block uppercase">Trùng Lặp</span>
+                    <span id="stat-duplicate" class="text-base font-bold text-amber-600 mono">0</span>
+                </div>
+                <div class="bg-white border border-slate-200 rounded-lg p-2 text-center shadow-sm">
+                    <span class="text-[10px] font-semibold text-rose-600 block uppercase">Lỗi XML</span>
+                    <span id="stat-error" class="text-base font-bold text-rose-600 mono">0</span>
+                </div>
+            </div>
+
+            <!-- NÚT GHI DỮ LIỆU GOOGLE SHEETS (CTA SIÊU TỐC) -->
+            <div class="bg-white border border-slate-200 rounded-xl p-3 shadow-sm flex flex-col gap-2">
+                <div class="flex items-center justify-between text-xs text-slate-600">
+                    <span class="font-medium">Mặt hàng chi tiết: <b id="stat-items" class="text-emerald-600 mono">0</b></span>
+                    <button onclick="clearData()" class="text-slate-400 hover:text-rose-600 text-xs flex items-center gap-1 transition">
+                        <i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Xóa Hết
+                    </button>
+                </div>
+                <button id="btn-write-sheets" onclick="exportDataToGoogleSheet()" disabled class="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 text-white rounded-lg font-semibold text-xs flex items-center justify-center gap-2 shadow-sm transition">
+                    <i data-lucide="sheet" class="w-4 h-4"></i>
+                    <span>🚀 ĐỔ DỮ LIỆU VÀO GOOGLE SHEET</span>
+                </button>
+            </div>
+
+            <!-- DANH SÁCH HÓA ĐƠN ĐÃ BÓC TÁCH & TRA CỨU TRACUUHOADON.VN -->
+            <div class="bg-white border border-slate-200 rounded-xl p-3 shadow-sm flex flex-col flex-1 min-h-[260px]">
+                <div class="flex items-center justify-between mb-2">
+                    <div class="flex items-center gap-1.5">
+                        <i data-lucide="list" class="w-4 h-4 text-slate-600"></i>
+                        <h2 class="text-xs font-bold text-slate-800">Danh Sách Hóa Đơn</h2>
+                    </div>
+                    <span id="badge-total-amount" class="text-[11px] font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded mono">0 đ</span>
+                </div>
+
+                <div id="invoice-list-container" class="flex-1 overflow-y-auto space-y-2 pr-1 max-h-[360px]">
+                    <div id="empty-state" class="text-center py-10 text-slate-400 text-xs">
+                        <i data-lucide="inbox" class="w-8 h-8 mx-auto mb-1.5 text-slate-300 stroke-1"></i>
+                        Chưa có dữ liệu hóa đơn nào được bóc tách
+                    </div>
+                </div>
+            </div>
+
+        </section>
+
+        <!-- TAB 2: CẤU HÌNH CỘT XUẤT TÙY BIẾN (CUSTOM MAPPING & PRESETS) -->
+        <section id="tab-mapping" class="hidden flex flex-col gap-3">
+            
+            <div class="bg-white border border-slate-200 rounded-xl p-3.5 shadow-sm flex flex-col gap-3">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <h2 class="text-xs font-bold text-slate-800">Cấu Hình Ánh Xạ Cột (Mapping)</h2>
+                        <p class="text-[11px] text-slate-500">Tùy biến cột xuất dữ liệu theo phần mềm riêng</p>
+                    </div>
+                    <div class="flex items-center gap-1">
+                        <!-- Nút Di Động: Xuất / Nhập JSON -->
+                        <button onclick="exportMappingToJsonFile()" title="Tải mẫu cấu hình này về máy tính (.json)" class="p-1.5 text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 rounded border border-slate-200 transition">
+                            <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                        </button>
+                        <label title="Đọc mẫu cấu hình từ file (.json)" class="p-1.5 text-slate-600 hover:text-emerald-700 hover:bg-emerald-50 rounded border border-slate-200 cursor-pointer transition">
+                            <i data-lucide="upload" class="w-3.5 h-3.5"></i>
+                            <input type="file" id="json-profile-input" accept=".json" class="hidden" onchange="importMappingFromJsonFile(event)">
+                        </label>
+                    </div>
+                </div>
+
+                <!-- Chọn Mẫu Cấu Hình (Preset Selector) -->
+                <div class="flex items-center gap-2">
+                    <select id="preset-selector" onchange="applySelectedPreset()" class="flex-1 text-xs border border-slate-300 rounded-lg px-2.5 py-1.5 bg-slate-50 font-medium focus:ring-1 focus:ring-emerald-500 focus:border-emerald-500">
+                        <option value="Mặc Định (Kế Toán Chuẩn TT78)">Mặc Định (Kế Toán Chuẩn TT78)</option>
+                        <option value="MISA Nhập Kho">MISA Nhập Kho</option>
+                        <option value="KiotViet Bán Hàng">KiotViet Bán Hàng</option>
+                    </select>
+                    <button onclick="saveCurrentPreset()" class="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold flex items-center gap-1 transition">
+                        <i data-lucide="save" class="w-3.5 h-3.5"></i> Lưu
+                    </button>
+                </div>
+
+                <!-- Bảng Thiết Lập Cột -->
+                <div class="border border-slate-200 rounded-lg overflow-hidden">
+                    <div class="bg-slate-100 px-3 py-1.5 flex items-center justify-between text-[11px] font-bold text-slate-600 uppercase">
+                        <span>Cột Đích Trên Sheet</span>
+                        <span>Trường Dữ Liệu / Biểu Thức</span>
+                    </div>
+                    <div id="mapping-rows-container" class="divide-y divide-slate-100 max-h-[300px] overflow-y-auto">
+                        <!-- Danh sách các cột ánh xạ sẽ tự render ở đây -->
+                    </div>
+                </div>
+
+                <div class="flex items-center justify-between">
+                    <button onclick="addMappingRow('', '')" class="text-xs font-semibold text-emerald-600 hover:text-emerald-700 flex items-center gap-1">
+                        <i data-lucide="plus-circle" class="w-3.5 h-3.5"></i> Thêm Cột Mới
+                    </button>
+                    <button onclick="resetDefaultMapping()" class="text-xs text-slate-400 hover:text-slate-600">
+                        Đặt Lại Ban Đầu
+                    </button>
+                </div>
+
+                <div class="bg-amber-50 border border-amber-200 rounded-lg p-2.5 text-[11px] text-amber-800 leading-relaxed">
+                    <span class="font-bold">Mẹo công thức:</span> Sử dụng các thẻ như <code class="bg-amber-100 px-1 py-0.5 rounded font-mono">{TenHang}</code>, <code class="bg-amber-100 px-1 py-0.5 rounded font-mono">{DonGia}*1.2</code> hoặc ghép chuỗi <code class="bg-amber-100 px-1 py-0.5 rounded font-mono">{KyHieu}+"-"+{SoHD}</code>.
+                </div>
+            </div>
+
+        </section>
+
+    </main>
+
+    <!-- FOOTER STATUS & TOAST NOTIFICATION -->
+    <div id="toast" class="fixed bottom-3 left-3 right-3 bg-slate-900 text-white px-3 py-2 rounded-lg text-xs flex items-center justify-between shadow-xl transform translate-y-20 opacity-0 pointer-events-none z-50">
+        <span id="toast-msg">Thông báo hệ thống</span>
+        <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-400"></i>
+    </div>
+
+    <!-- JAVASCRIPT XỬ LÝ TOÀN BỘ PHÍA CLIENT -->
+    <script>
+        // Khởi tạo Lucide Icons
+        lucide.createIcons();
+
+        // Biến lưu trữ dữ liệu
+        let allInvoices = [];
+        let allItems = [];
+        const seenInvoices = new Set(); // Engine chống trùng lặp: [MST_Bán]_[KHHDon]_[SHDon]
+
+        let countScanned = 0;
+        let countDuplicate = 0;
+        let countError = 0;
+
+        // Cấu hình Mapping hiện tại
+        let currentMapping = [
+            { targetCol: "STT", expr: "{STT}" },
+            { targetCol: "Số Hóa Đơn", expr: "{SoHD}" },
+            { targetCol: "Ký Hiệu", expr: "{KyHieu}" },
+            { targetCol: "Ngày Lập", expr: "{NgayLap}" },
+            { targetCol: "MST Người Bán", expr: "{MST_Ban}" },
+            { targetCol: "Tên Người Bán", expr: "{TenNguoiBan}" },
+            { targetCol: "Tên Hàng Hóa", expr: "{TenHang}" },
+            { targetCol: "ĐVT", expr: "{DVT}" },
+            { targetCol: "Số Lượng", expr: "{SoLuong}" },
+            { targetCol: "Đơn Giá", expr: "{DonGia}" },
+            { targetCol: "Thành Tiền", expr: "{ThanhTien}" },
+            { targetCol: "Thuế Suất", expr: "{ThueSuat}" },
+            { targetCol: "Tiền Thuế", expr: "{TienThue}" },
+            { targetCol: "Tổng Thanh Toán", expr: "{TongTien}" }
+        ];
+
+        // Khởi tạo kéo thả
+        const dropZone = document.getElementById('drop-zone');
+        ['dragenter', 'dragover'].forEach(name => {
+            dropZone.addEventListener(name, (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                dropZone.classList.add('drag-active');
+            });
+        });
+        ['dragleave', 'drop'].forEach(name => {
+            dropZone.addEventListener(name, (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                dropZone.classList.remove('drag-active');
+            });
+        });
+        dropZone.addEventListener('drop', (e) => {
+            const dt = e.dataTransfer;
+            if (dt && dt.files && dt.files.length > 0) {
+                processFileList(Array.from(dt.files));
+            }
+        });
+
+        function handleFileSelect(e) {
+            const files = Array.from(e.target.files);
+            processFileList(files);
+            e.target.value = ''; // Reset input
+        }
+
+        // Chuyển Tab
+        function switchTab(tabId) {
+            document.getElementById('tab-upload').classList.add('hidden');
+            document.getElementById('tab-mapping').classList.add('hidden');
+            document.getElementById(tabId).classList.remove('hidden');
+
+            const btnUp = document.getElementById('nav-upload');
+            const btnMap = document.getElementById('nav-mapping');
+            if (tabId === 'tab-upload') {
+                btnUp.className = "px-2.5 py-1 text-xs font-semibold rounded-md bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition";
+                btnMap.className = "px-2.5 py-1 text-xs font-medium rounded-md text-slate-600 hover:bg-slate-100 transition";
+            } else {
+                btnMap.className = "px-2.5 py-1 text-xs font-semibold rounded-md bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition";
+                btnUp.className = "px-2.5 py-1 text-xs font-medium rounded-md text-slate-600 hover:bg-slate-100 transition";
+                renderMappingRows();
+            }
+            lucide.createIcons();
+        }
+
+        /**
+         * Hàm làm sạch số tiền (cleanNumber) chống lỗi dấu chấm/phẩy/chuỗi
+         */
+        function cleanNumber(val) {
+            if (val === null || val === undefined) return 0;
+            if (typeof val === 'number') return isNaN(val) ? 0 : val;
+            let s = String(val).trim();
+            if (!s) return 0;
+
+            s = s.replace(/[^0-9.,-]/g, '');
+            if (!s || s === '-') return 0;
+
+            const hasDot = s.includes('.');
+            const hasComma = s.includes(',');
+
+            if (hasDot && hasComma) {
+                const lastDot = s.lastIndexOf('.');
+                const lastComma = s.lastIndexOf(',');
+                if (lastComma > lastDot) {
+                    s = s.replace(/\./g, '').replace(',', '.');
+                } else {
+                    s = s.replace(/,/g, '');
+                }
+            } else if (hasDot) {
+                const dotParts = s.split('.');
+                if (dotParts.length > 2) {
+                    s = s.replace(/\./g, '');
+                }
+            } else if (hasComma) {
+                const commaParts = s.split(',');
+                if (commaParts.length > 2) {
+                    s = s.replace(/,/g, '');
+                } else if (commaParts.length === 2) {
+                    s = s.replace(',', '.');
+                }
+            }
+
+            const n = parseFloat(s);
+            return isNaN(n) ? 0 : n;
+        }
+
+        function formatCurrency(num) {
+            return new Intl.NumberFormat('vi-VN').format(num || 0) + ' đ';
+        }
+
+        function formatDate(dateStr) {
+            if (!dateStr) return "";
+            try {
+                if (dateStr.includes("-")) {
+                    const parts = dateStr.split("T")[0].split("-");
+                    if (parts.length === 3) return `${parts[2]}/${parts[1]}/${parts[0]}`;
+                }
+                return dateStr;
+            } catch (e) {
+                return dateStr;
+            }
+        }
+
+        /**
+         * XỬ LÝ BÓC TÁCH TOÀN BỘ DANH SÁCH FILE XML
+         */
+        async function processFileList(files) {
+            const xmlFiles = files.filter(f => f.name.toLowerCase().endsWith('.xml'));
+            if (xmlFiles.length === 0) {
+                showToast("Vui lòng chọn các tệp hóa đơn có đuôi .xml!");
+                return;
+            }
+
+            showToast(`Đang phân tích ${xmlFiles.length} tệp XML...`);
+
+            for (const file of xmlFiles) {
+                countScanned++;
+                try {
+                    const text = await readFileAsText(file);
+                    parseSingleXmlInvoice(file.name, text);
+                } catch (err) {
+                    console.error("Lỗi đọc file:", file.name, err);
+                    countError++;
+                }
+            }
+
+            updateDashboardUI();
+            showToast(`Hoàn tất quét! Hợp lệ: ${allInvoices.length} hóa đơn.`);
+        }
+
+        function readFileAsText(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = (e) => resolve(e.target.result);
+                reader.onerror = (e) => reject(e);
+                reader.readAsText(file, "UTF-8");
+            });
+        }
+
+        /**
+         * Bóc tách 1 file XML Hóa đơn điện tử TT78 / NĐ123
+         */
+        function parseSingleXmlInvoice(fileName, xmlStr) {
+            try {
+                const parser = new DOMParser();
+                const doc = parser.parseFromString(xmlStr, "text/xml");
+                if (doc.querySelector("parsererror")) {
+                    countError++;
+                    return;
+                }
+
+                const getT = (parent, tagNames) => {
+                    if (!parent) return "";
+                    for (const tag of tagNames) {
+                        const el = parent.getElementsByTagName(tag)[0];
+                        if (el && el.textContent) return el.textContent.trim();
+                    }
+                    return "";
+                };
+
+                const getSection = (tagNames) => {
+                    for (const tag of tagNames) {
+                        const el = doc.getElementsByTagName(tag)[0];
+                        if (el) return el;
+                    }
+                    return null;
+                };
+
+                const hdonNode = getSection(['TTChung', 'ttchung', 'GeneralInvoiceInfo', 'HDon', 'hdon']) || doc;
+                const sellerNode = getSection(['NBan', 'nban', 'Seller', 'SellerInfo']) || doc;
+                const buyerNode = getSection(['NMua', 'nmua', 'Buyer', 'BuyerInfo']) || doc;
+                const ttoanSection = getSection(['TToan', 'ttoan', 'TongHop', 'tonghop', 'Payment', 'Total']) || doc;
+
+                const invNumber = getT(hdonNode, ['SHDon', 'shdon', 'InvoiceNumber', 'SoHDon']);
+                const invSeries = getT(hdonNode, ['KHHDon', 'khhdon', 'InvoiceSeries', 'KHMSHDon']);
+                const invDate = getT(hdonNode, ['NLap', 'nlap', 'InvoiceDate', 'NgayLap']);
+                const sellerTax = getT(sellerNode, ['MST', 'mst', 'TaxCode']);
+                const sellerName = getT(sellerNode, ['Ten', 'ten', 'Name', 'SellerName']);
+                const buyerTax = getT(buyerNode, ['MST', 'mst', 'TaxCode']);
+                const buyerName = getT(buyerNode, ['Ten', 'ten', 'Name', 'BuyerName']);
+
+                // KHỬ TRÙNG LẶP ENGINE
+                const dedupeKey = `${sellerTax || 'UNKNOWN'}_${invSeries || 'NO_SERIES'}_${invNumber || 'NO_NUM'}`;
+                if (seenInvoices.has(dedupeKey)) {
+                    countDuplicate++;
+                    return;
+                }
+                seenInvoices.add(dedupeKey);
+
+                // QUÉT SỐ TIỀN & XỬ LÝ LỖI TỔNG THANH TOÁN
+                const beforeTaxTags = ['TgTCThue', 'tgtcthue', 'TotalBeforeTax', 'totalBeforeTax', 'TgThTien', 'tgtthtien', 'thtien', 'TongTienChuaThue'];
+                let rawBeforeTax = getT(ttoanSection, beforeTaxTags) || getT(doc, beforeTaxTags);
+                let totalBeforeTax = cleanNumber(rawBeforeTax);
+
+                const taxAmountTags = ['TgTThue', 'tgtthue', 'TaxAmount', 'taxAmount', 'TienThue', 'tienthue', 'TongTienThue'];
+                let rawTaxAmount = getT(ttoanSection, taxAmountTags) || getT(doc, taxAmountTags);
+                let taxAmount = cleanNumber(rawTaxAmount);
+
+                const totalAmountTags = [
+                    'TgTTToan', 'tgtttoan', 'TotalAmount', 'totalAmount', 
+                    'TTToan', 'tttoan', 'TongTienThanhToan', 'tongtienthanhtoan', 
+                    'SoTienThanhToan', 'sotienthanhtoan', 'SoTienBangSo'
+                ];
+                let rawTotalAmount = getT(ttoanSection, totalAmountTags) || getT(doc, totalAmountTags);
+                let totalAmount = cleanNumber(rawTotalAmount);
+
+                // Fallback 1: Nếu tổng thanh toán <= 0, tự động tính bù
+                if (totalAmount <= 0 && (totalBeforeTax > 0 || taxAmount > 0)) {
+                    totalAmount = totalBeforeTax + taxAmount;
+                }
+
+                // ĐỐI TƯỢNG HÓA ĐƠN
+                const invoiceObj = {
+                    id: 'inv_' + Math.random().toString(36).substr(2, 9),
+                    fileName: fileName,
+                    xmlContent: xmlStr,
+                    number: invNumber,
+                    series: invSeries,
+                    date: invDate,
+                    sellerTax: sellerTax,
+                    sellerName: sellerName,
+                    buyerTax: buyerTax,
+                    buyerName: buyerName,
+                    totalBeforeTax: totalBeforeTax,
+                    taxAmount: taxAmount,
+                    totalAmount: totalAmount,
+                    items: []
+                };
+
+                // BÓC TÁCH CHI TIẾT TỪNG MẶT HÀNG
+                const itemNodes = doc.querySelectorAll('HHDVu, hhdvu, Item, InvoiceItem');
+                if (itemNodes.length > 0) {
+                    itemNodes.forEach(node => {
+                        const name = getT(node, ['THHDVu', 'thhdvu', 'ItemName', 'Ten']);
+                        if (!name) return;
+
+                        const qty = cleanNumber(getT(node, ['SLuong', 'sluong', 'Quantity']));
+                        let amount = cleanNumber(getT(node, ['ThTien', 'thtien', 'Amount']));
+                        let price = cleanNumber(getT(node, ['DGia', 'dgia', 'UnitPrice']));
+                        if (price <= 0 && qty > 0 && amount > 0) {
+                            price = Math.round(amount / qty);
+                        }
+
+                        const taxRateStr = getT(node, ['TSuat', 'tsuat', 'TaxRate']) || "10%";
+                        let calculatedTax = cleanNumber(getT(node, ['TienThue', 'tienthue', 'TaxAmount']));
+                        if (calculatedTax <= 0 && taxRateStr) {
+                            const rateMatch = taxRateStr.match(/(\d+)/);
+                            if (rateMatch) {
+                                calculatedTax = Math.round(amount * (parseInt(rateMatch[1], 10) / 100));
+                            }
+                        }
+
+                        const itemObj = {
+                            invoiceId: invoiceObj.id,
+                            fileName: fileName,
+                            number: invNumber,
+                            series: invSeries,
+                            date: formatDate(invDate),
+                            sellerTax: sellerTax,
+                            sellerName: sellerName,
+                            buyerTax: buyerTax,
+                            buyerName: buyerName,
+                            name: name,
+                            unit: getT(node, ['DVTinh', 'dvtinh', 'UnitName']) || "Cái",
+                            qty: qty || 1,
+                            price: price,
+                            amount: amount || (qty * price),
+                            taxRate: taxRateStr,
+                            taxAmount: calculatedTax,
+                            totalItem: (amount || (qty * price)) + calculatedTax
+                        };
+
+                        invoiceObj.items.push(itemObj);
+                        allItems.push(itemObj);
+                    });
+                }
+
+                // Fallback 2: Nếu totalAmount vẫn <= 0 mà có items
+                if (invoiceObj.totalAmount <= 0 && invoiceObj.items.length > 0) {
+                    let sumBefore = 0;
+                    let sumTax = 0;
+                    invoiceObj.items.forEach(it => {
+                        sumBefore += it.amount;
+                        sumTax += it.taxAmount;
+                    });
+                    if (sumBefore > 0) {
+                        invoiceObj.totalBeforeTax = sumBefore;
+                        invoiceObj.taxAmount = sumTax;
+                        invoiceObj.totalAmount = sumBefore + sumTax;
+                    }
+                }
+
+                allInvoices.push(invoiceObj);
+
+            } catch (err) {
+                console.error("Lỗi parse XML:", fileName, err);
+                countError++;
+            }
+        }
+
+        /**
+         * CẬP NHẬT GIAO DIỆN BẢNG ĐIỀU KHIỂN
+         */
+        function updateDashboardUI() {
+            document.getElementById('stat-scanned').innerText = countScanned;
+            document.getElementById('stat-valid').innerText = allInvoices.length;
+            document.getElementById('stat-duplicate').innerText = countDuplicate;
+            document.getElementById('stat-error').innerText = countError;
+            document.getElementById('stat-items').innerText = allItems.length;
+
+            const btnWrite = document.getElementById('btn-write-sheets');
+            btnWrite.disabled = allInvoices.length === 0;
+
+            let totalMoney = 0;
+            allInvoices.forEach(inv => totalMoney += inv.totalAmount);
+            document.getElementById('badge-total-amount').innerText = formatCurrency(totalMoney);
+
+            renderInvoiceList();
+            lucide.createIcons();
+        }
+
+        /**
+         * HIỂN THỊ DANH SÁCH HÓA ĐƠN & NÚT TRA CỨU TRACUUHOADON.VN
+         */
+        function renderInvoiceList() {
+            const container = document.getElementById('invoice-list-container');
+            if (allInvoices.length === 0) {
+                container.innerHTML = `
+                    <div id="empty-state" class="text-center py-10 text-slate-400 text-xs">
+                        <i data-lucide="inbox" class="w-8 h-8 mx-auto mb-1.5 text-slate-300 stroke-1"></i>
+                        Chưa có dữ liệu hóa đơn nào được bóc tách
+                    </div>
+                `;
+                return;
+            }
+
+            let html = '';
+            allInvoices.forEach((inv, index) => {
+                html += `
+                    <div class="bg-slate-50 hover:bg-emerald-50/40 border border-slate-200 rounded-lg p-2.5 transition">
+                        <div class="flex items-center justify-between mb-1">
+                            <div class="flex items-center gap-1.5">
+                                <span class="bg-emerald-100 text-emerald-800 text-[10px] font-bold px-1.5 py-0.5 rounded mono">#${inv.number || '000'}</span>
+                                <span class="text-xs font-semibold text-slate-700 truncate max-w-[150px]" title="${inv.sellerName}">${inv.sellerName || 'Người bán'}</span>
+                            </div>
+                            <span class="text-xs font-bold text-slate-900 mono">${formatCurrency(inv.totalAmount)}</span>
+                        </div>
+                        <div class="flex items-center justify-between text-[11px] text-slate-500">
+                            <span class="mono">${inv.series || ''} • ${formatDate(inv.date)}</span>
+                            <div class="flex items-center gap-1">
+                                <button onclick="openTracuuhoadonModal('${inv.id}')" title="Tra cứu trực tuyến trên tracuuhoadon.vn" class="px-2 py-0.5 rounded bg-blue-50 text-blue-600 hover:bg-blue-100 flex items-center gap-1 text-[10px] font-medium transition">
+                                    <i data-lucide="external-link" class="w-3 h-3"></i> Tra Cứu
+                                </button>
+                                <button onclick="removeInvoice('${inv.id}')" title="Xóa hóa đơn này" class="p-0.5 text-slate-400 hover:text-rose-600 rounded transition">
+                                    <i data-lucide="trash" class="w-3 h-3"></i>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            });
+
+            container.innerHTML = html;
+        }
+
+        /**
+         * MỞ TAB TRA CỨU TRACUUHOADON.VN VỚI XML BASE64
+         */
+        function openTracuuhoadonModal(invoiceId) {
+            const inv = allInvoices.find(i => i.id === invoiceId);
+            if (!inv || !inv.xmlContent) {
+                showToast("Không tìm thấy nội dung XML gốc!");
+                return;
+            }
+
+            try {
+                // Mã hóa Base64 an toàn cho chuỗi Unicode / UTF-8
+                const base64Xml = btoa(unescape(encodeURIComponent(inv.xmlContent)));
+                const encodedName = encodeURIComponent(inv.fileName || "hoadon.xml");
+                const url = `https://tracuuhoadon.vn/#/?auto_xml=${encodeURIComponent(base64Xml)}&file_name=${encodedName}`;
+                window.open(url, '_blank');
+            } catch (err) {
+                console.error("Lỗi mã hóa Base64:", err);
+                showToast("Không thể mã hóa XML: " + err.message);
+            }
+        }
+
+        function removeInvoice(id) {
+            allInvoices = allInvoices.filter(i => i.id !== id);
+            allItems = allItems.filter(it => it.invoiceId !== id);
+            updateDashboardUI();
+        }
+
+        function clearData() {
+            if (!confirm("Bạn có chắc muốn xóa toàn bộ danh sách hóa đơn hiện tại?")) return;
+            allInvoices = [];
+            allItems = [];
+            seenInvoices.clear();
+            countScanned = 0;
+            countDuplicate = 0;
+            countError = 0;
+            updateDashboardUI();
+            showToast("Đã xóa sạch dữ liệu!");
+        }
+
+        /**
+         * GỌI GOOGLE APPS SCRIPT ĐỔ DỮ LIỆU VÀO GOOGLE SHEETS
+         */
+        function exportDataToGoogleSheet() {
+            if (allInvoices.length === 0) {
+                showToast("Không có hóa đơn nào để ghi vào Sheet!");
+                return;
+            }
+
+            const btn = document.getElementById('btn-write-sheets');
+            const originalContent = btn.innerHTML;
+            btn.disabled = true;
+            btn.innerHTML = `
+                <svg class="animate-spin -ml-1 mr-2 h-4 w-4 text-white" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
+                </svg>
+                <span>ĐANG GHI DỮ LIỆU RA SHEET...</span>
+            `;
+
+            // Chuẩn bị dữ liệu gửi lên Google Apps Script
+            const invoicesPayload = allInvoices.map(inv => ({
+                number: inv.number,
+                series: inv.series,
+                date: formatDate(inv.date),
+                sellerTax: inv.sellerTax,
+                sellerName: inv.sellerName,
+                buyerTax: inv.buyerTax,
+                buyerName: inv.buyerName,
+                totalBeforeTax: inv.totalBeforeTax,
+                taxAmount: inv.taxAmount,
+                totalAmount: inv.totalAmount,
+                fileName: inv.fileName
+            }));
+
+            const itemsPayload = allItems.map(it => ({
+                number: it.number,
+                series: it.series,
+                date: it.date,
+                sellerName: it.sellerName,
+                name: it.name,
+                unit: it.unit,
+                qty: it.qty,
+                price: it.price,
+                amount: it.amount,
+                taxRate: it.taxRate,
+                taxAmount: it.taxAmount
+            }));
+
+            // Kiểm tra môi trường Google Apps Script
+            if (typeof google !== 'undefined' && google.script && google.script.run) {
+                google.script.run
+                    .withSuccessHandler(function(res) {
+                        btn.disabled = false;
+                        btn.innerHTML = originalContent;
+                        showToast(`✓ Đã ghi thành công ${res.countInvoices} HĐ và ${res.countItems} dòng hàng hóa vào Google Sheet!`);
+                        lucide.createIcons();
+                    })
+                    .withFailureHandler(function(err) {
+                        btn.disabled = false;
+                        btn.innerHTML = originalContent;
+                        alert("Lỗi khi ghi Sheet: " + err.message);
+                        lucide.createIcons();
+                    })
+                    .writeToGoogleSheet(invoicesPayload, itemsPayload);
+            } else {
+                // Giả lập thử nghiệm trên trình duyệt ngoại vi
+                setTimeout(() => {
+                    btn.disabled = false;
+                    btn.innerHTML = originalContent;
+                    showToast(`[Mô phỏng Web] Đã ghi ${invoicesPayload.length} HĐ và ${itemsPayload.length} mặt hàng!`);
+                    lucide.createIcons();
+                }, 800);
+            }
+        }
+
+        /**
+         * QUẢN LÝ MAPPING CỘT (TAB 2)
+         */
+        function renderMappingRows() {
+            const container = document.getElementById('mapping-rows-container');
+            let html = '';
+
+            currentMapping.forEach((item, idx) => {
+                html += `
+                    <div class="p-2 flex items-center gap-2 hover:bg-slate-50 transition">
+                        <input type="text" value="${item.targetCol}" onchange="updateMappingCol(${idx}, 'targetCol', this.value)" class="w-1/2 text-xs border border-slate-200 rounded px-2 py-1 bg-white font-medium focus:ring-1 focus:ring-emerald-500">
+                        <input type="text" value="${item.expr}" onchange="updateMappingCol(${idx}, 'expr', this.value)" class="w-1/2 text-xs border border-slate-200 rounded px-2 py-1 bg-white mono focus:ring-1 focus:ring-emerald-500">
+                        <button onclick="removeMappingRow(${idx})" class="p-1 text-slate-400 hover:text-rose-600 rounded">
+                            <i data-lucide="x" class="w-3.5 h-3.5"></i>
+                        </button>
+                    </div>
+                `;
+            });
+
+            container.innerHTML = html;
+            lucide.createIcons();
+        }
+
+        function updateMappingCol(idx, field, value) {
+            if (currentMapping[idx]) {
+                currentMapping[idx][field] = value;
+            }
+        }
+
+        function addMappingRow(target = "Cột Mới", expr = "{TenHang}") {
+            currentMapping.push({ targetCol: target, expr: expr });
+            renderMappingRows();
+        }
+
+        function removeMappingRow(idx) {
+            currentMapping.splice(idx, 1);
+            renderMappingRows();
+        }
+
+        function resetDefaultMapping() {
+            currentMapping = [
+                { targetCol: "STT", expr: "{STT}" },
+                { targetCol: "Số Hóa Đơn", expr: "{SoHD}" },
+                { targetCol: "Ký Hiệu", expr: "{KyHieu}" },
+                { targetCol: "Ngày Lập", expr: "{NgayLap}" },
+                { targetCol: "MST Người Bán", expr: "{MST_Ban}" },
+                { targetCol: "Tên Người Bán", expr: "{TenNguoiBan}" },
+                { targetCol: "Tên Hàng Hóa", expr: "{TenHang}" },
+                { targetCol: "ĐVT", expr: "{DVT}" },
+                { targetCol: "Số Lượng", expr: "{SoLuong}" },
+                { targetCol: "Đơn Giá", expr: "{DonGia}" },
+                { targetCol: "Thành Tiền", expr: "{ThanhTien}" },
+                { targetCol: "Thuế Suất", expr: "{ThueSuat}" },
+                { targetCol: "Tiền Thuế", expr: "{TienThue}" },
+                { targetCol: "Tổng Thanh Toán", expr: "{TongTien}" }
+            ];
+            renderMappingRows();
+            showToast("Đã khôi phục cấu hình cột mặc định!");
+        }
+
+        /**
+         * 2 NÚT DI ĐỘNG: XUẤT VÀ NHẬP FILE MAPPING .JSON
+         */
+        function exportMappingToJsonFile() {
+            try {
+                const jsonStr = JSON.stringify(currentMapping, null, 2);
+                const blob = new Blob([jsonStr], { type: "application/json;charset=utf-8" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = "cau_hinh_anh_xa_cot.json";
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+                showToast("Đã xuất file cấu hình .json thành công!");
+            } catch (e) {
+                alert("Lỗi xuất file JSON: " + e.message);
+            }
+        }
+
+        function importMappingFromJsonFile(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(evt) {
+                try {
+                    const parsed = JSON.parse(evt.target.result);
+                    if (Array.isArray(parsed)) {
+                        currentMapping = parsed;
+                        renderMappingRows();
+                        showToast(`Đã nhập thành công ${parsed.length} cột từ file .json!`);
+                    } else {
+                        alert("File JSON không hợp lệ! Vui lòng chọn đúng file cấu hình.");
+                    }
+                } catch (err) {
+                    alert("Không thể đọc file JSON: " + err.message);
+                }
+            };
+            reader.readAsText(file, "UTF-8");
+            e.target.value = '';
+        }
+
+        function applySelectedPreset() {
+            const val = document.getElementById('preset-selector').value;
+            if (val === 'MISA Nhập Kho') {
+                currentMapping = [
+                    { targetCol: "Số chứng từ", expr: "{SoHD}" },
+                    { targetCol: "Ngày chứng từ", expr: "{NgayLap}" },
+                    { targetCol: "Nhà cung cấp", expr: "{TenNguoiBan}" },
+                    { targetCol: "Mã số thuế NCC", expr: "{MST_Ban}" },
+                    { targetCol: "Tên mặt hàng", expr: "{TenHang}" },
+                    { targetCol: "ĐVT", expr: "{DVT}" },
+                    { targetCol: "Số lượng", expr: "{SoLuong}" },
+                    { targetCol: "Đơn giá", expr: "{DonGia}" },
+                    { targetCol: "Thành tiền", expr: "{ThanhTien}" },
+                    { targetCol: "% Thuế GTGT", expr: "{ThueSuat}" },
+                    { targetCol: "Tiền thuế GTGT", expr: "{TienThue}" }
+                ];
+            } else if (val === 'KiotViet Bán Hàng') {
+                currentMapping = [
+                    { targetCol: "Mã Hóa Đơn", expr: "{KyHieu} + '-' + {SoHD}" },
+                    { targetCol: "Thời gian", expr: "{NgayLap}" },
+                    { targetCol: "Khách hàng", expr: "{TenNguoiMua}" },
+                    { targetCol: "Tên hàng", expr: "{TenHang}" },
+                    { targetCol: "ĐVT", expr: "{DVT}" },
+                    { targetCol: "Số lượng", expr: "{SoLuong}" },
+                    { targetCol: "Đơn giá", expr: "{DonGia}" },
+                    { targetCol: "Giảm giá", expr: "0" },
+                    { targetCol: "Giá bán thực tế", expr: "{DonGia}" }
+                ];
+            } else {
+                resetDefaultMapping();
+                return;
+            }
+            renderMappingRows();
+            showToast(`Đã áp dụng mẫu "${val}"!`);
+        }
+
+        function saveCurrentPreset() {
+            const name = prompt("Nhập tên cho cấu hình mẫu này:", document.getElementById('preset-selector').value);
+            if (!name) return;
+
+            if (typeof google !== 'undefined' && google.script && google.script.run) {
+                google.script.run
+                    .withSuccessHandler(function(res) {
+                        showToast(res.message || `Đã lưu mẫu "${name}"!`);
+                    })
+                    .savePresetToStorage(name, currentMapping);
+            } else {
+                showToast(`[Web] Đã lưu mẫu "${name}" vào bộ nhớ tạm!`);
+            }
+        }
+
+        // Thông báo Toast
+        function showToast(msg) {
+            const toast = document.getElementById('toast');
+            document.getElementById('toast-msg').innerText = msg;
+            toast.classList.remove('translate-y-20', 'opacity-0');
+            setTimeout(() => {
+                toast.classList.add('translate-y-20', 'opacity-0');
+            }, 3000);
+        }
+    </script>
+</body>
+</html>
