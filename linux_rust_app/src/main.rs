@@ -3,7 +3,6 @@ mod parser;
 use serde::Deserialize;
 use std::env;
 use std::fs;
-use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{mpsc, Arc};
 use std::thread;
@@ -583,7 +582,7 @@ fn main() {
     let data_dir = resolve_webview_data_dir();
     let mut web_context = WebContext::new(Some(data_dir));
 
-    let builder = WebViewBuilder::new_with_web_context(&mut web_context)
+    let builder = WebViewBuilder::with_web_context(&mut web_context)
         .with_initialization_script("window.__LINUX_RUST_DESKTOP__ = true;")
         .with_url(&app_url)
         .with_drag_drop_handler(move |event| {
