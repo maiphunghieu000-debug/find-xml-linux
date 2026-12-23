@@ -1,9 +1,12 @@
 use memchr::memmem;
 use rayon::prelude::*;
 use serde::Serialize;
+use std::collections::HashSet;
 use std::fs;
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Mutex;
 use std::time::Instant;
 use walkdir::WalkDir;
 use zip::ZipArchive;
@@ -11,6 +14,7 @@ use zip::ZipArchive;
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InvoiceItem {
+    pub item_stt: String,
     pub name: String,
     pub nature: String,
     pub nature_raw: String,
@@ -35,6 +39,7 @@ pub struct Invoice {
     pub file_name: String,
     pub relative_path: String,
     pub root_folder: String,
+    pub source_path: String,
     pub xml_content: String,
     pub lookup_url: String,
     pub lookup_code: String,
@@ -70,10 +75,41 @@ pub struct ErrorFile {
 #[serde(rename_all = "camelCase")]
 pub struct BatchScanResponse {
     pub total_files_read: usize,
+    pub skipped_existing: usize,
     pub elapsed_ms: u128,
     pub threads_used: usize,
     pub invoices: Vec<Invoice>,
     pub errors: Vec<ErrorFile>,
+}
+
+pub struct ScanProgress {
+    pub total_discovered: AtomicUsize,
+    pub processed: AtomicUsize,
+    pub valid_count: AtomicUsize,
+    pub skipped_count: AtomicUsize,
+    pub error_count: AtomicUsize,
+    pub done: AtomicBool,
+    pub phase: Mutex<String>,
+}
+
+impl ScanProgress {
+    pub fn new() -> Self {
+        Self {
+            total_discovered: AtomicUsize::new(0),
+            processed: AtomicUsize::new(0),
+            valid_count: AtomicUsize::new(0),
+            skipped_count: AtomicUsize::new(0),
+            error_count: AtomicUsize::new(0),
+            done: AtomicBool::new(false),
+            phase: Mutex::new("Đang quét danh sách file XML/ZIP...".to_string()),
+        }
+    }
+
+    pub fn set_phase(&self, msg: &str) {
+        if let Ok(mut p) = self.phase.lock() {
+            *p = msg.to_string();
+        }
+    }
 }
 
 enum RawWorkUnit {
@@ -92,100 +128,76 @@ enum RawWorkUnit {
 
 enum ParseOutcome {
     Ok(Invoice),
+    SkippedExisting,
     Err(ErrorFile),
 }
 
-/// Scans files, recursive folders, and ZIP archives in parallel across all CPU cores using Rayon + SIMD memchr.
+pub fn compute_invoice_unique_key(seller_tax: &str, series: &str, number: &str) -> String {
+    let stripped: String = number.chars().filter(|c| !c.is_whitespace()).collect();
+    let trimmed = stripped.trim_start_matches('0');
+    let norm_number = if trimmed.is_empty() { "0" } else { trimmed };
+    let tax = if seller_tax.is_empty() {
+        "UNKNOWN"
+    } else {
+        seller_tax
+    };
+    let ser = if series.is_empty() { "NOSERIES" } else { series };
+    format!("{}_{}_{}", tax, ser, norm_number)
+}
+
+/// Reads the original raw XML on demand (supports both regular `.xml` files and `archive.zip!/inner.xml`).
+pub fn read_xml_from_source(source_path: &str) -> Result<String, String> {
+    if let Some((zip_part, inner_entry)) = source_path.split_once("!/") {
+        let bytes = fs::read(zip_part).map_err(|e| format!("Không đọc được file ZIP: {}", e))?;
+        let mut archive = ZipArchive::new(Cursor::new(bytes))
+            .map_err(|e| format!("File ZIP không hợp lệ: {}", e))?;
+        let mut entry = archive
+            .by_name(inner_entry)
+            .map_err(|e| format!("Không tìm thấy file XML trong ZIP: {}", e))?;
+        let mut buf = Vec::with_capacity(entry.size().min(16 * 1024 * 1024) as usize);
+        entry
+            .read_to_end(&mut buf)
+            .map_err(|e| format!("Lỗi giải nén XML từ ZIP: {}", e))?;
+        Ok(decode_xml_bytes(&buf))
+    } else {
+        read_xml_string(Path::new(source_path))
+            .map_err(|e| format!("Không đọc được file XML gốc: {}", e))
+    }
+}
+
+/// Convenience wrapper for synchronous scan without progress tracking or existing key filtering.
+#[allow(dead_code)]
 pub fn scan_paths_parallel(paths: &[PathBuf]) -> BatchScanResponse {
+    scan_paths_parallel_with_progress(paths, None, None)
+}
+
+/// High-throughput multi-threaded scanner across all CPU cores using Rayon + SIMD memchr.
+/// - Discovers files across multiple root directories in parallel
+/// - Extracts and parses XML files & ZIP archives in parallel across all CPU threads
+/// - Omits raw `xmlContent` from batch payloads (95%+ less RAM & JSON overhead) and stores `sourcePath` for on-demand loading
+/// - Skips already-loaded invoices in O(1) inside worker threads during incremental sync
+pub fn scan_paths_parallel_with_progress(
+    paths: &[PathBuf],
+    existing_keys: Option<&HashSet<String>>,
+    progress: Option<&ScanProgress>,
+) -> BatchScanResponse {
     let start = Instant::now();
-    let mut work_units: Vec<RawWorkUnit> = Vec::new();
+    if let Some(p) = progress {
+        p.set_phase("Đang quét nhanh thư mục & gom danh sách file XML/ZIP...");
+    }
 
-    for input_path in paths {
-        if input_path.is_dir() {
-            let root_folder = input_path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("ThuMucHoaDon")
-                .to_string();
+    let work_units: Vec<RawWorkUnit> = paths
+        .par_iter()
+        .flat_map(|input_path| discover_work_units(input_path))
+        .collect();
 
-            for entry in WalkDir::new(input_path)
-                .follow_links(true)
-                .into_iter()
-                .filter_map(|e| e.ok())
-            {
-                if !entry.file_type().is_file() {
-                    continue;
-                }
-                let path = entry.path();
-                let ext = path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .unwrap_or("")
-                    .to_ascii_lowercase();
-
-                if ext != "xml" && ext != "zip" {
-                    continue;
-                }
-
-                let file_name = path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("hoadon.xml")
-                    .to_string();
-                let rel = path
-                    .strip_prefix(input_path)
-                    .ok()
-                    .map(|p| format!("{}/{}", root_folder, p.to_string_lossy().replace('\\', "/")))
-                    .unwrap_or_else(|| format!("{}/{}", root_folder, file_name));
-
-                if ext == "xml" {
-                    work_units.push(RawWorkUnit::XmlFile {
-                        abs_path: path.to_path_buf(),
-                        relative_path: rel,
-                        file_name,
-                        root_folder: root_folder.clone(),
-                    });
-                } else {
-                    work_units.push(RawWorkUnit::ZipFile {
-                        abs_path: path.to_path_buf(),
-                        relative_path: rel,
-                        root_folder: root_folder.clone(),
-                    });
-                }
-            }
-        } else if input_path.is_file() {
-            let ext = input_path
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            let file_name = input_path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("hoadon.xml")
-                .to_string();
-            let root_folder = input_path
-                .parent()
-                .and_then(|p| p.file_name())
-                .and_then(|n| n.to_str())
-                .unwrap_or("ThuMucHoaDon")
-                .to_string();
-
-            if ext == "xml" {
-                work_units.push(RawWorkUnit::XmlFile {
-                    abs_path: input_path.clone(),
-                    relative_path: file_name.clone(),
-                    file_name,
-                    root_folder,
-                });
-            } else if ext == "zip" {
-                work_units.push(RawWorkUnit::ZipFile {
-                    abs_path: input_path.clone(),
-                    relative_path: file_name,
-                    root_folder,
-                });
-            }
-        }
+    if let Some(p) = progress {
+        p.total_discovered
+            .store(work_units.len(), Ordering::Relaxed);
+        p.set_phase(&format!(
+            "Rust đa luồng ({} luồng CPU) đang bóc tách song song...",
+            rayon::current_num_threads()
+        ));
     }
 
     let outcomes: Vec<ParseOutcome> = work_units
@@ -197,51 +209,204 @@ pub fn scan_paths_parallel(paths: &[PathBuf]) -> BatchScanResponse {
                 file_name,
                 root_folder,
             } => {
+                let source_path = abs_path.to_string_lossy().into_owned();
                 let outcome = match read_xml_string(&abs_path) {
-                    Ok(xml_str) => match parse_xml_invoice(&xml_str, &relative_path, &file_name, &root_folder) {
-                        Ok(inv) => ParseOutcome::Ok(inv),
-                        Err(err) => ParseOutcome::Err(ErrorFile {
+                    Ok(xml_str) => match parse_xml_invoice_internal(
+                        &xml_str,
+                        &relative_path,
+                        &file_name,
+                        &root_folder,
+                        &source_path,
+                        false,
+                    ) {
+                        Ok(inv) => {
+                            let is_existing = existing_keys
+                                .map(|set| {
+                                    let key = compute_invoice_unique_key(
+                                        &inv.seller_tax,
+                                        &inv.series,
+                                        &inv.number,
+                                    );
+                                    set.contains(&key)
+                                })
+                                .unwrap_or(false);
+                            if is_existing {
+                                if let Some(p) = progress {
+                                    p.skipped_count.fetch_add(1, Ordering::Relaxed);
+                                }
+                                ParseOutcome::SkippedExisting
+                            } else {
+                                if let Some(p) = progress {
+                                    p.valid_count.fetch_add(1, Ordering::Relaxed);
+                                }
+                                ParseOutcome::Ok(inv)
+                            }
+                        }
+                        Err(err) => {
+                            if let Some(p) = progress {
+                                p.error_count.fetch_add(1, Ordering::Relaxed);
+                            }
+                            ParseOutcome::Err(ErrorFile {
+                                file_name,
+                                relative_path,
+                                root_folder,
+                                error: err,
+                            })
+                        }
+                    },
+                    Err(e) => {
+                        if let Some(p) = progress {
+                            p.error_count.fetch_add(1, Ordering::Relaxed);
+                        }
+                        ParseOutcome::Err(ErrorFile {
                             file_name,
                             relative_path,
                             root_folder,
-                            error: err,
-                        }),
-                    },
-                    Err(e) => ParseOutcome::Err(ErrorFile {
-                        file_name,
-                        relative_path,
-                        root_folder,
-                        error: format!("Lỗi đọc file: {}", e),
-                    }),
+                            error: format!("Lỗi đọc file: {}", e),
+                        })
+                    }
                 };
+                if let Some(p) = progress {
+                    p.processed.fetch_add(1, Ordering::Relaxed);
+                }
                 vec![outcome]
             }
             RawWorkUnit::ZipFile {
                 abs_path,
                 relative_path,
                 root_folder,
-            } => process_zip_archive(&abs_path, &relative_path, &root_folder),
+            } => {
+                let res = process_zip_archive(
+                    &abs_path,
+                    &relative_path,
+                    &root_folder,
+                    existing_keys,
+                    progress,
+                );
+                if let Some(p) = progress {
+                    p.processed.fetch_add(1, Ordering::Relaxed);
+                }
+                res
+            }
         })
         .collect();
 
     let total_files_read = outcomes.len();
     let mut invoices = Vec::with_capacity(total_files_read);
     let mut errors = Vec::new();
+    let mut skipped_existing = 0usize;
 
     for outcome in outcomes {
         match outcome {
             ParseOutcome::Ok(inv) => invoices.push(inv),
+            ParseOutcome::SkippedExisting => skipped_existing += 1,
             ParseOutcome::Err(err) => errors.push(err),
         }
     }
 
+    if let Some(p) = progress {
+        p.set_phase("Hoàn tất bóc tách CPU, đang đồng bộ lên giao diện...");
+        p.done.store(true, Ordering::Release);
+    }
+
     BatchScanResponse {
         total_files_read,
+        skipped_existing,
         elapsed_ms: start.elapsed().as_millis(),
         threads_used: rayon::current_num_threads(),
         invoices,
         errors,
     }
+}
+
+fn discover_work_units(input_path: &Path) -> Vec<RawWorkUnit> {
+    let mut units = Vec::new();
+    if input_path.is_dir() {
+        let root_folder = input_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("ThuMucHoaDon")
+            .to_string();
+
+        for entry in WalkDir::new(input_path)
+            .follow_links(true)
+            .into_iter()
+            .filter_map(|e| e.ok())
+        {
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let path = entry.path();
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+
+            if ext != "xml" && ext != "zip" {
+                continue;
+            }
+
+            let file_name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("hoadon.xml")
+                .to_string();
+            let rel = path
+                .strip_prefix(input_path)
+                .ok()
+                .map(|p| format!("{}/{}", root_folder, p.to_string_lossy().replace('\\', "/")))
+                .unwrap_or_else(|| format!("{}/{}", root_folder, file_name));
+
+            if ext == "xml" {
+                units.push(RawWorkUnit::XmlFile {
+                    abs_path: path.to_path_buf(),
+                    relative_path: rel,
+                    file_name,
+                    root_folder: root_folder.clone(),
+                });
+            } else {
+                units.push(RawWorkUnit::ZipFile {
+                    abs_path: path.to_path_buf(),
+                    relative_path: rel,
+                    root_folder: root_folder.clone(),
+                });
+            }
+        }
+    } else if input_path.is_file() {
+        let ext = input_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let file_name = input_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("hoadon.xml")
+            .to_string();
+        let root_folder = input_path
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .unwrap_or("ThuMucHoaDon")
+            .to_string();
+
+        if ext == "xml" {
+            units.push(RawWorkUnit::XmlFile {
+                abs_path: input_path.to_path_buf(),
+                relative_path: file_name.clone(),
+                file_name,
+                root_folder,
+            });
+        } else if ext == "zip" {
+            units.push(RawWorkUnit::ZipFile {
+                abs_path: input_path.to_path_buf(),
+                relative_path: file_name.clone(),
+                root_folder,
+            });
+        }
+    }
+    units
 }
 
 fn read_xml_string(path: &Path) -> Result<String, std::io::Error> {
@@ -269,7 +434,13 @@ fn decode_xml_bytes(bytes: &[u8]) -> String {
     }
 }
 
-fn process_zip_archive(abs_path: &Path, zip_rel_path: &str, root_folder: &str) -> Vec<ParseOutcome> {
+fn process_zip_archive(
+    abs_path: &Path,
+    zip_rel_path: &str,
+    root_folder: &str,
+    existing_keys: Option<&HashSet<String>>,
+    progress: Option<&ScanProgress>,
+) -> Vec<ParseOutcome> {
     let bytes = match fs::read(abs_path) {
         Ok(b) => b,
         Err(e) => {
@@ -278,6 +449,9 @@ fn process_zip_archive(abs_path: &Path, zip_rel_path: &str, root_folder: &str) -
                 .and_then(|n| n.to_str())
                 .unwrap_or("archive.zip")
                 .to_string();
+            if let Some(p) = progress {
+                p.error_count.fetch_add(1, Ordering::Relaxed);
+            }
             return vec![ParseOutcome::Err(ErrorFile {
                 file_name,
                 relative_path: zip_rel_path.to_string(),
@@ -295,6 +469,9 @@ fn process_zip_archive(abs_path: &Path, zip_rel_path: &str, root_folder: &str) -
                 .and_then(|n| n.to_str())
                 .unwrap_or("archive.zip")
                 .to_string();
+            if let Some(p) = progress {
+                p.error_count.fetch_add(1, Ordering::Relaxed);
+            }
             return vec![ParseOutcome::Err(ErrorFile {
                 file_name,
                 relative_path: zip_rel_path.to_string(),
@@ -304,7 +481,8 @@ fn process_zip_archive(abs_path: &Path, zip_rel_path: &str, root_folder: &str) -
         }
     };
 
-    let mut out = Vec::new();
+    let abs_zip_str = abs_path.to_string_lossy().into_owned();
+    let mut extracted: Vec<(String, String, String, Vec<u8>)> = Vec::new();
     for i in 0..archive.len() {
         let mut entry = match archive.by_index(i) {
             Ok(f) => f,
@@ -321,24 +499,65 @@ fn process_zip_archive(abs_path: &Path, zip_rel_path: &str, root_folder: &str) -
         if entry.read_to_end(&mut buf).is_err() {
             continue;
         }
-        let xml_str = decode_xml_bytes(&buf);
         let short_name = inner_name
             .rsplit(['/', '\\'])
             .next()
             .unwrap_or(&inner_name)
             .to_string();
         let rel = format!("{}!/{}", zip_rel_path, inner_name);
-        match parse_xml_invoice(&xml_str, &rel, &short_name, root_folder) {
-            Ok(inv) => out.push(ParseOutcome::Ok(inv)),
-            Err(err) => out.push(ParseOutcome::Err(ErrorFile {
-                file_name: short_name,
-                relative_path: rel,
-                root_folder: root_folder.to_string(),
-                error: err,
-            })),
-        }
+        let source = format!("{}!/{}", abs_zip_str, inner_name);
+        extracted.push((rel, short_name, source, buf));
     }
-    out
+
+    extracted
+        .into_par_iter()
+        .map(|(rel, short_name, source, buf)| {
+            let xml_str = decode_xml_bytes(&buf);
+            match parse_xml_invoice_internal(
+                &xml_str,
+                &rel,
+                &short_name,
+                root_folder,
+                &source,
+                false,
+            ) {
+                Ok(inv) => {
+                    let is_existing = existing_keys
+                        .map(|set| {
+                            let key = compute_invoice_unique_key(
+                                &inv.seller_tax,
+                                &inv.series,
+                                &inv.number,
+                            );
+                            set.contains(&key)
+                        })
+                        .unwrap_or(false);
+                    if is_existing {
+                        if let Some(p) = progress {
+                            p.skipped_count.fetch_add(1, Ordering::Relaxed);
+                        }
+                        ParseOutcome::SkippedExisting
+                    } else {
+                        if let Some(p) = progress {
+                            p.valid_count.fetch_add(1, Ordering::Relaxed);
+                        }
+                        ParseOutcome::Ok(inv)
+                    }
+                }
+                Err(err) => {
+                    if let Some(p) = progress {
+                        p.error_count.fetch_add(1, Ordering::Relaxed);
+                    }
+                    ParseOutcome::Err(ErrorFile {
+                        file_name: short_name,
+                        relative_path: rel,
+                        root_folder: root_folder.to_string(),
+                        error: err,
+                    })
+                }
+            }
+        })
+        .collect()
 }
 
 /// Zero-copy SIMD tag finder supporting optional XML namespace prefixes and attributes.
@@ -352,7 +571,11 @@ fn find_tag_inner<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
         let idx = pos + rel;
         let open_lt = find_open_bracket(bytes, idx);
         if let Some(lt) = open_lt {
-            if lt + 1 < bytes.len() && bytes[lt + 1] != b'/' && bytes[lt + 1] != b'!' && bytes[lt + 1] != b'?' {
+            if lt + 1 < bytes.len()
+                && bytes[lt + 1] != b'/'
+                && bytes[lt + 1] != b'!'
+                && bytes[lt + 1] != b'?'
+            {
                 let after_name = idx + tag_bytes.len();
                 if after_name < bytes.len() {
                     let next_b = bytes[after_name];
@@ -364,7 +587,9 @@ fn find_tag_inner<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
                                 continue;
                             }
                             let content_start = open_gt + 1;
-                            if let Some(close_start) = find_closing_tag(bytes, content_start, tag_bytes) {
+                            if let Some(close_start) =
+                                find_closing_tag(bytes, content_start, tag_bytes)
+                            {
                                 return Some(&xml[content_start..close_start]);
                             }
                         }
@@ -440,7 +665,11 @@ fn find_all_tag_inners<'a>(xml: &'a str, tag: &str) -> Vec<&'a str> {
     while let Some(rel) = finder.find(&bytes[pos..]) {
         let idx = pos + rel;
         if let Some(lt) = find_open_bracket(bytes, idx) {
-            if lt + 1 < bytes.len() && bytes[lt + 1] != b'/' && bytes[lt + 1] != b'!' && bytes[lt + 1] != b'?' {
+            if lt + 1 < bytes.len()
+                && bytes[lt + 1] != b'/'
+                && bytes[lt + 1] != b'!'
+                && bytes[lt + 1] != b'?'
+            {
                 let after_name = idx + tag_bytes.len();
                 if after_name < bytes.len() {
                     let next_b = bytes[after_name];
@@ -452,7 +681,9 @@ fn find_all_tag_inners<'a>(xml: &'a str, tag: &str) -> Vec<&'a str> {
                                 continue;
                             }
                             let content_start = open_gt + 1;
-                            if let Some(close_start) = find_closing_tag(bytes, content_start, tag_bytes) {
+                            if let Some(close_start) =
+                                find_closing_tag(bytes, content_start, tag_bytes)
+                            {
                                 results.push(&xml[content_start..close_start]);
                                 pos = close_start + tag_bytes.len() + 3;
                                 if pos > bytes.len() {
@@ -530,7 +761,9 @@ fn decode_xml_entities(s: &str) -> String {
                         "quot" => Some('"'),
                         "apos" => Some('\''),
                         e if e.starts_with("#x") || e.starts_with("#X") => {
-                            u32::from_str_radix(&e[2..], 16).ok().and_then(char::from_u32)
+                            u32::from_str_radix(&e[2..], 16)
+                                .ok()
+                                .and_then(char::from_u32)
                         }
                         e if e.starts_with('#') => {
                             e[1..].parse::<u32>().ok().and_then(char::from_u32)
@@ -609,7 +842,11 @@ fn parse_first_int(s: &str) -> Option<i64> {
             break;
         }
     }
-    if started { Some(acc) } else { None }
+    if started {
+        Some(acc)
+    } else {
+        None
+    }
 }
 
 pub fn parse_xml_invoice(
@@ -617,6 +854,24 @@ pub fn parse_xml_invoice(
     relative_path: &str,
     original_file_name: &str,
     root_folder_name: &str,
+) -> Result<Invoice, String> {
+    parse_xml_invoice_internal(
+        xml_str,
+        relative_path,
+        original_file_name,
+        root_folder_name,
+        "",
+        true,
+    )
+}
+
+fn parse_xml_invoice_internal(
+    xml_str: &str,
+    relative_path: &str,
+    original_file_name: &str,
+    root_folder_name: &str,
+    source_path: &str,
+    include_raw_xml: bool,
 ) -> Result<Invoice, String> {
     let file_name = if !original_file_name.is_empty() {
         original_file_name.to_string()
@@ -722,7 +977,10 @@ pub fn parse_xml_invoice(
         lookup_url = format!("https://{}", lookup_url);
     }
 
-    let ttoan = get_section(xml_str, &["TToan", "ttoan", "TongHop", "tonghop", "Payment", "Total"]);
+    let ttoan = get_section(
+        xml_str,
+        &["TToan", "ttoan", "TongHop", "tonghop", "Payment", "Total"],
+    );
     let total_amount_tags = [
         "TgTTToan",
         "tgtttoan",
@@ -738,7 +996,11 @@ pub fn parse_xml_invoice(
     ];
     let raw_total = {
         let a = get_tag_value(ttoan, &total_amount_tags);
-        if a.is_empty() { get_tag_value(xml_str, &total_amount_tags) } else { a }
+        if a.is_empty() {
+            get_tag_value(xml_str, &total_amount_tags)
+        } else {
+            a
+        }
     };
     let mut total_amount = parse_vn_number(&raw_total);
 
@@ -755,7 +1017,11 @@ pub fn parse_xml_invoice(
     ];
     let raw_before = {
         let a = get_tag_value(ttoan, &before_tax_tags);
-        if a.is_empty() { get_tag_value(xml_str, &before_tax_tags) } else { a }
+        if a.is_empty() {
+            get_tag_value(xml_str, &before_tax_tags)
+        } else {
+            a
+        }
     };
     let mut total_before_tax = parse_vn_number(&raw_before);
 
@@ -771,7 +1037,11 @@ pub fn parse_xml_invoice(
     ];
     let raw_tax = {
         let a = get_tag_value(ttoan, &tax_amount_tags);
-        if a.is_empty() { get_tag_value(xml_str, &tax_amount_tags) } else { a }
+        if a.is_empty() {
+            get_tag_value(xml_str, &tax_amount_tags)
+        } else {
+            a
+        }
     };
     let mut tax_amount = parse_vn_number(&raw_tax);
 
@@ -779,18 +1049,26 @@ pub fn parse_xml_invoice(
         total_amount = total_before_tax + tax_amount;
     }
 
-    let mccqt = get_tag_value(xml_str, &["MCCQT", "mccqt", "MaCQT", "macqt", "MDCQThue", "mdcqthue"]);
+    let mccqt = get_tag_value(
+        xml_str,
+        &["MCCQT", "mccqt", "MaCQT", "macqt", "MDCQThue", "mdcqthue"],
+    );
     let payment_method = {
         let a = get_tag_value(ttoan, &["HTTT", "httt", "PaymentMethod", "HThucTT"]);
         if !a.is_empty() {
             a
         } else {
             let b = get_tag_value(xml_str, &["HTTT", "httt", "PaymentMethod"]);
-            if !b.is_empty() { b } else { "TM/CK".to_string() }
+            if !b.is_empty() {
+                b
+            } else {
+                "TM/CK".to_string()
+            }
         }
     };
 
-    let mut invoice_type_name = get_tag_value(xml_str, &["THDon", "thdon", "InvoiceName", "TenHDon"]);
+    let mut invoice_type_name =
+        get_tag_value(xml_str, &["THDon", "thdon", "InvoiceName", "TenHDon"]);
     if invoice_type_name.is_empty() {
         invoice_type_name = if series.starts_with('1') {
             "Hóa đơn giá trị gia tăng (1C...)".to_string()
@@ -813,11 +1091,18 @@ pub fn parse_xml_invoice(
         "Đã tiếp nhận vào hệ thống CQT".to_string()
     };
 
-    let date = get_tag_value(xml_str, &["NLap", "nlap", "IssueDate", "InvoiceDate", "NgayLap"]);
+    let date = get_tag_value(
+        xml_str,
+        &["NLap", "nlap", "IssueDate", "InvoiceDate", "NgayLap"],
+    );
 
     let dshhdvu = {
         let s = get_section(xml_str, &["DSHHDVu", "dshhdvu", "InvoiceLines"]);
-        if s.is_empty() { xml_str } else { s }
+        if s.is_empty() {
+            xml_str
+        } else {
+            s
+        }
     };
 
     let mut item_blocks = find_all_tag_inners(dshhdvu, "HHDVu");
@@ -837,6 +1122,16 @@ pub fn parse_xml_invoice(
         if name.is_empty() {
             continue;
         }
+        let xml_stt = get_tag_value(
+            block,
+            &["STT", "stt", "STTDong", "sttdong", "LineNumber", "ItemNo"],
+        );
+        let item_stt = if xml_stt.is_empty() {
+            (items.len() + 1).to_string()
+        } else {
+            xml_stt
+        };
+
         let tax_rate_str = get_tag_value(block, &["TSuat", "tsuat", "TaxRate"]);
         let amount = parse_vn_number(&get_tag_value(block, &["ThTien", "thtien", "Amount"]));
         let qty = parse_vn_number(&get_tag_value(block, &["SLuong", "sluong", "Quantity"]));
@@ -845,7 +1140,10 @@ pub fn parse_xml_invoice(
             price = (amount / qty).round();
         }
 
-        let mut calc_tax = parse_vn_number(&get_tag_value(block, &["TienThue", "tienthue", "TaxAmount", "TThue"]));
+        let mut calc_tax = parse_vn_number(&get_tag_value(
+            block,
+            &["TienThue", "tienthue", "TaxAmount", "TThue"],
+        ));
         let upper_rate = tax_rate_str.to_uppercase();
         if !tax_rate_str.is_empty() && upper_rate != "KCT" && upper_rate != "KKKNT" {
             if let Some(parsed_rate) = parse_first_int(&tax_rate_str) {
@@ -857,7 +1155,11 @@ pub fn parse_xml_invoice(
 
         let raw_nature = {
             let v = get_tag_value(block, &["TChat", "tchat", "Nature", "ItemType"]);
-            if v.is_empty() { "1".to_string() } else { v }
+            if v.is_empty() {
+                "1".to_string()
+            } else {
+                v
+            }
         };
         let lower_nature = raw_nature.to_lowercase();
         let nature = if raw_nature == "1" || lower_nature.contains("hàng") {
@@ -866,7 +1168,10 @@ pub fn parse_xml_invoice(
             "Khuyến mại".to_string()
         } else if raw_nature == "3" || lower_nature.contains("chiết") {
             "Chiết khấu".to_string()
-        } else if raw_nature == "4" || lower_nature.contains("ghi chú") || lower_nature.contains("diễn giải") {
+        } else if raw_nature == "4"
+            || lower_nature.contains("ghi chú")
+            || lower_nature.contains("diễn giải")
+        {
             "Ghi chú/Diễn giải".to_string()
         } else {
             raw_nature.clone()
@@ -874,12 +1179,17 @@ pub fn parse_xml_invoice(
 
         let unit = {
             let u = get_tag_value(block, &["DVTinh", "dvtinh", "UnitName"]);
-            if u.is_empty() { "Cái".to_string() } else { u }
+            if u.is_empty() {
+                "Cái".to_string()
+            } else {
+                u
+            }
         };
         let eff_qty = if qty == 0.0 { 1.0 } else { qty };
         let eff_amount = if amount == 0.0 { qty * price } else { amount };
 
         items.push(InvoiceItem {
+            item_stt,
             name,
             nature,
             nature_raw: raw_nature,
@@ -917,7 +1227,12 @@ pub fn parse_xml_invoice(
         file_name,
         relative_path: rel_path,
         root_folder: resolved_root,
-        xml_content: xml_str.to_string(),
+        source_path: source_path.to_string(),
+        xml_content: if include_raw_xml {
+            xml_str.to_string()
+        } else {
+            String::new()
+        },
         lookup_url,
         lookup_code,
         series,
@@ -955,6 +1270,7 @@ pub fn run_self_test() -> Result<(), String> {
       <NMua><Ten>CÔNG TY CP KẾ TOÁN SỐ</Ten><MST>0301112222</MST><DChi>TP.HCM</DChi></NMua>
       <DSHHDVu>
         <HHDVu>
+          <STT>3</STT>
           <TChat>1</TChat>
           <THHDVu>Phần mềm kế toán TT78 &amp; NĐ123</THHDVu>
           <DVTinh>Gói</DVTinh>
@@ -989,11 +1305,21 @@ pub fn run_self_test() -> Result<(), String> {
         return Err("Expected 1000 results".to_string());
     }
     let first = results[0].as_ref().map_err(|e| e.clone())?;
-    if first.number != "00001234" || first.seller_tax != "0109998888" || (first.total_amount - 10_800_000.0).abs() > 0.01 {
+    if first.number != "00001234"
+        || first.seller_tax != "0109998888"
+        || (first.total_amount - 10_800_000.0).abs() > 0.01
+    {
         return Err(format!("Unexpected invoice fields: {:?}", first.number));
     }
-    if first.items.len() != 1 || first.items[0].name != "Phần mềm kế toán TT78 & NĐ123" {
+    if first.items.len() != 1
+        || first.items[0].name != "Phần mềm kế toán TT78 & NĐ123"
+        || first.items[0].item_stt != "3"
+    {
         return Err(format!("Unexpected item decode: {:?}", first.items));
+    }
+    let key = compute_invoice_unique_key(&first.seller_tax, &first.series, &first.number);
+    if key != "0109998888_1C25TAA_1234" {
+        return Err(format!("Unexpected unique key: {}", key));
     }
     println!(
         "Benchmark: parsed 1,000 TT78 XML invoices in {:.2} ms across {} Rayon threads",

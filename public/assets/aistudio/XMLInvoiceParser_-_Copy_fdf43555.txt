@@ -1,0 +1,325 @@
+{
+  "version": 1,
+  "app": "XMLInvoiceParser",
+  "updatedAt": "2026-12-18T13:23:30.132094200+00:00",
+  "invoiceColors": {},
+  "invoiceNotes": {
+    "0304665091_C26TMQ_6233": "Nhập rồi",
+    "0304665091_C26TMQ_7201": "Nhập rồi",
+    "0312103184_C26TPG_1161": "nhập rồi",
+    "0312814734_C26TAB_394": "nhập rồi",
+    "0316264880_C26TVQ_16581": "9/12/2026 nhập rồi",
+    "0316587296_C26TTC_1557": "Nhập rồi",
+    "0317642630_C26TGB_1399": "Nhập rồi",
+    "0317642630_C26TGB_1409": "Nhập rồi",
+    "0317642630_C26TGB_1415": "Nhập rồi",
+    "0317642630_C26TGB_1418": "Nhập rồi",
+    "0317642630_C26TGB_1421": "Nhập rồi",
+    "0317642630_C26TGB_1445": "Nhập rồi",
+    "0317642630_C26TGB_1446": "Nhập rồi",
+    "0317642630_C26TGB_1451": "Nhập rồi",
+    "0317642630_C26TGB_1453": "Nhập rồi",
+    "0317642630_C26TGB_1529": "Nhập rồi",
+    "0317642630_C26TGB_1659": "Nhập rồi",
+    "0317642630_C26TGB_1742": "Nhập rồi",
+    "0317642630_C26TGB_1744": "Nhập rồi",
+    "0317642630_C26TGB_1749": "Nhập rồi",
+    "0317642630_C26TGB_1759": "Nhập rồi",
+    "0318785328_C26TLN_1155": "Nhập rồi",
+    "0318785328_C26TLN_2627": "nhập rồi",
+    "0318785328_C26TLN_2632": "nhập rồi",
+    "0318785328_C26TLN_2652": "Nhập rồi",
+    "0318785328_C26TLN_2800": "Nhập rồi",
+    "1801772507_C26TMK_10140": "nhập rồi",
+    "1801772507_C26TMK_11257": "Nhập rồi",
+    "1801772507_C26TMK_11832": "nhập rồi",
+    "1801772507_C26TMK_12283": "Nhập rồi",
+    "1801772507_C26TMK_8025": "Nhập rồi",
+    "1801772507_C26TMK_8684": "nhập rồi"
+  },
+  "savedPresets": {
+    "custom_1787827375141": {
+      "name": "Nhập đầu vào easy",
+      "columns": [
+        {
+          "headerName": "Mã sản phẩm (*)",
+          "type": "formula",
+          "value": "{NgayLap} hd{SoHD} SP{STT}",
+          "dataType": "text"
+        },
+        {
+          "headerName": "Tên sản phẩm (*)",
+          "type": "xml",
+          "value": "item_name",
+          "dataType": "text"
+        },
+        {
+          "headerName": "Barcode",
+          "type": "static",
+          "value": "",
+          "dataType": "text"
+        },
+        {
+          "headerName": "Nhóm sản phẩm",
+          "type": "static",
+          "value": "",
+          "dataType": "text"
+        },
+        {
+          "headerName": "Giá nhập",
+          "type": "formula",
+          "value": "ROUND({DonGia},0)",
+          "dataType": "number"
+        },
+        {
+          "headerName": "Giá bán (*)",
+          "type": "formula",
+          "value": "ROUND({DonGia},0)+200",
+          "dataType": "number"
+        },
+        {
+          "headerName": "Đơn vị tính",
+          "type": "xml",
+          "value": "item_unit",
+          "dataType": "text"
+        },
+        {
+          "headerName": "Theo dõi hàng tồn kho",
+          "type": "static",
+          "value": "Có",
+          "dataType": "text"
+        },
+        {
+          "headerName": "Số lượng tồn kho",
+          "type": "xml",
+          "value": "item_qty",
+          "dataType": "number"
+        },
+        {
+          "headerName": "Hạn mức tồn",
+          "type": "static",
+          "value": "",
+          "dataType": "text"
+        },
+        {
+          "headerName": "Áp dụng thuế",
+          "type": "static",
+          "value": "",
+          "dataType": "text"
+        },
+        {
+          "headerName": "Ảnh",
+          "type": "static",
+          "value": "",
+          "dataType": "text"
+        },
+        {
+          "headerName": "Mô tả",
+          "type": "static",
+          "value": "",
+          "dataType": "text"
+        },
+        {
+          "headerName": "Thuế giảm trừ",
+          "type": "static",
+          "value": "",
+          "dataType": "text"
+        },
+        {
+          "headerName": "Nhóm ngành nghề tính thuế",
+          "type": "static",
+          "value": "",
+          "dataType": "text"
+        }
+      ]
+    },
+    "custom_1797600201165": {
+      "name": "hong duyen",
+      "columns": [
+        {
+          "headerName": "Mã sản phẩm (*)",
+          "type": "formula",
+          "value": "{NgayLap}-{SoHD}-{STTHang}",
+          "dataType": "text"
+        },
+        {
+          "headerName": "Tên sản phẩm (*)",
+          "type": "xml",
+          "value": "item_name",
+          "dataType": "text"
+        },
+        {
+          "headerName": "Barcode",
+          "type": "static",
+          "value": "",
+          "dataType": "text"
+        },
+        {
+          "headerName": "Nhóm sản phẩm",
+          "type": "static",
+          "value": "",
+          "dataType": "text"
+        },
+        {
+          "headerName": "Giá nhập",
+          "type": "formula",
+          "value": "ROUND(({ThanhTien}+{TienThue})/{SoLuong},0)",
+          "dataType": "number"
+        },
+        {
+          "headerName": "Giá bán (*)",
+          "type": "formula",
+          "value": "ROUND(({ThanhTien}+{TienThue})/{SoLuong},-2)+100",
+          "dataType": "number"
+        },
+        {
+          "headerName": "Đơn vị tính",
+          "type": "xml",
+          "value": "item_unit",
+          "dataType": "text"
+        },
+        {
+          "headerName": "Theo dõi hàng tồn kho",
+          "type": "static",
+          "value": "Có",
+          "dataType": "text"
+        },
+        {
+          "headerName": "Số lượng tồn kho",
+          "type": "xml",
+          "value": "item_qty",
+          "dataType": "number"
+        },
+        {
+          "headerName": "Hạn mức tồn",
+          "type": "static",
+          "value": "",
+          "dataType": "text"
+        },
+        {
+          "headerName": "Áp dụng thuế",
+          "type": "static",
+          "value": "",
+          "dataType": "text"
+        },
+        {
+          "headerName": "Ảnh",
+          "type": "static",
+          "value": "",
+          "dataType": "text"
+        },
+        {
+          "headerName": "Mô tả",
+          "type": "static",
+          "value": "",
+          "dataType": "text"
+        },
+        {
+          "headerName": "Thuế giảm trừ",
+          "type": "static",
+          "value": "",
+          "dataType": "text"
+        },
+        {
+          "headerName": "Nhóm ngành nghề tính thuế",
+          "type": "static",
+          "value": "",
+          "dataType": "text"
+        }
+      ]
+    }
+  },
+  "activePresetKey": "custom_1797600201165",
+  "currentColumns": [
+    {
+      "headerName": "Mã sản phẩm (*)",
+      "type": "formula",
+      "value": "{NgayLap}-{SoHD}-{STTHang}",
+      "dataType": "text"
+    },
+    {
+      "headerName": "Tên sản phẩm (*)",
+      "type": "xml",
+      "value": "item_name",
+      "dataType": "text"
+    },
+    {
+      "headerName": "Barcode",
+      "type": "static",
+      "value": "",
+      "dataType": "text"
+    },
+    {
+      "headerName": "Nhóm sản phẩm",
+      "type": "static",
+      "value": "",
+      "dataType": "text"
+    },
+    {
+      "headerName": "Giá nhập",
+      "type": "formula",
+      "value": "ROUND(({ThanhTien}+{TienThue})/{SoLuong},0)",
+      "dataType": "number"
+    },
+    {
+      "headerName": "Giá bán (*)",
+      "type": "formula",
+      "value": "ROUND(({ThanhTien}+{TienThue})/{SoLuong},-2)+200",
+      "dataType": "number"
+    },
+    {
+      "headerName": "Đơn vị tính",
+      "type": "xml",
+      "value": "item_unit",
+      "dataType": "text"
+    },
+    {
+      "headerName": "Theo dõi hàng tồn kho",
+      "type": "static",
+      "value": "Có",
+      "dataType": "text"
+    },
+    {
+      "headerName": "Số lượng tồn kho",
+      "type": "xml",
+      "value": "item_qty",
+      "dataType": "number"
+    },
+    {
+      "headerName": "Hạn mức tồn",
+      "type": "static",
+      "value": "",
+      "dataType": "text"
+    },
+    {
+      "headerName": "Áp dụng thuế",
+      "type": "static",
+      "value": "",
+      "dataType": "text"
+    },
+    {
+      "headerName": "Ảnh",
+      "type": "static",
+      "value": "",
+      "dataType": "text"
+    },
+    {
+      "headerName": "Mô tả",
+      "type": "static",
+      "value": "",
+      "dataType": "text"
+    },
+    {
+      "headerName": "Thuế giảm trừ",
+      "type": "static",
+      "value": "",
+      "dataType": "text"
+    },
+    {
+      "headerName": "Nhóm ngành nghề tính thuế",
+      "type": "static",
+      "value": "",
+      "dataType": "text"
+    }
+  ]
+}
