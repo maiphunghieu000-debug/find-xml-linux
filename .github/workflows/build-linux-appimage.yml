@@ -1,4 +1,4 @@
-name: Build & Release Native Linux AppImage (Ubuntu 24.04 LTS)
+name: Build & Release Native Desktop Apps (Windows x64 + Ubuntu 24.04)
 
 on:
   push:
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   build-ubuntu24-appimage:
-    name: Build & Release Ubuntu 24.04 Native Rust AppImage
+    name: Build Ubuntu 24.04 Native Rust AppImage
     runs-on: ubuntu-24.04
 
     steps:
@@ -84,9 +84,7 @@ jobs:
           fi
 
           cp "${APPIMAGE_FILE}" "XML-Invoice-Parser-Ubuntu24.04-x86_64.AppImage"
-          sha256sum "${APPIMAGE_FILE}" "XML-Invoice-Parser-Ubuntu24.04-x86_64.AppImage" > SHA256SUMS.txt
           ls -lh "${APPIMAGE_FILE}" "XML-Invoice-Parser-Ubuntu24.04-x86_64.AppImage"
-          cat SHA256SUMS.txt
 
       - name: Upload Linux AppImage build artifact
         uses: actions/upload-artifact@v4
@@ -95,37 +93,187 @@ jobs:
           path: |
             XML-Invoice-Parser-Rust-x86_64.AppImage
             XML-Invoice-Parser-Ubuntu24.04-x86_64.AppImage
-            SHA256SUMS.txt
           if-no-files-found: error
 
-      - name: Publish Latest GitHub Release
+  build-windows-x64-exe:
+    name: Build Windows 10/11 x64 Native Rust Executable
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: linux_rust_app
+
+      - name: Fetch offline UI assets & pack embedded vendor_bundle.zip
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf linux_rust_app/vendor_bundle linux_rust_app/vendor_bundle.zip
+          bash linux_rust_app/packaging/fetch-offline-assets.sh linux_rust_app/vendor_bundle
+          python - <<'PY'
+          import os
+          import zipfile
+
+          src = os.path.join("linux_rust_app", "vendor_bundle")
+          dst = os.path.join("linux_rust_app", "vendor_bundle.zip")
+          count = 0
+          with zipfile.ZipFile(dst, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+              for root, _, files in os.walk(src):
+                  for fname in sorted(files):
+                      full = os.path.join(root, fname)
+                      rel = os.path.relpath(full, src).replace("\\", "/")
+                      zf.write(full, rel)
+                      count += 1
+          size_mb = os.path.getsize(dst) / (1024 * 1024)
+          print(f"Packed {count} offline vendor assets into {dst} ({size_mb:.2f} MB)")
+          PY
+
+      - name: Build Standalone Windows x64 Native Rust Executable (Offline Single-File .exe)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --manifest-path linux_rust_app/Cargo.toml --features embed-vendor
+          cp linux_rust_app/target/release/xml-invoice-parser-rust.exe XML-Invoice-Parser-Windows-x64.exe
+          ls -lh XML-Invoice-Parser-Windows-x64.exe
+
+      - name: Verify Windows .exe (--version, --self-test, --check-offline) & package Portable ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          EXE="./XML-Invoice-Parser-Windows-x64.exe"
+          if [[ ! -s "${EXE}" ]]; then
+            echo "ERROR: Built Windows exe missing or empty: ${EXE}"
+            exit 1
+          fi
+
+          "${EXE}" --version | cat
+          "${EXE}" --self-test | cat
+          "${EXE}" --check-offline | cat
+
+          rm -rf portable_win_pkg XML-Invoice-Parser-Windows-x64-Portable.zip
+          mkdir -p portable_win_pkg
+          cp "${EXE}" portable_win_pkg/XML-Invoice-Parser-Windows-x64.exe
+          cat > portable_win_pkg/HUONG_DAN_WINDOWS.txt <<'EOF'
+          TRÌNH BÓC TÁCH HÓA ĐƠN ĐIỆN TỬ XML TT78/NĐ123 — BẢN WINDOWS NATIVE RUST (x64)
+          ==============================================================================
+
+          1. CÁCH CHẠY:
+             - Nháy đúp trực tiếp file XML-Invoice-Parser-Windows-x64.exe để mở ứng dụng.
+             - Ứng dụng chạy hoàn toàn OFFLINE (đã nhúng sẵn toàn bộ thư viện giao diện bên trong .exe).
+             - Giao diện GPU mượt mà bằng Microsoft Edge WebView2 (có sẵn trên Windows 10/11).
+             - Bộ đọc hóa đơn đa luồng Rust (Rayon + SIMD memchr): nạp 1.000 hóa đơn dưới 1 giây.
+
+          2. CHẾ ĐỘ PORTABLE (.log NGAY KẾ BÊN .exe):
+             - Lần đầu mở, app tự động quét hoặc tạo file XMLInvoiceParser.log ngay cùng thư mục với .exe.
+             - File .log lưu toàn bộ: màu đánh dấu, ghi chú hóa đơn, các mẫu xuất tùy chỉnh.
+             - Khi đổi máy Windows khác (hoặc copy sang Linux AppImage), chỉ cần copy thư mục chứa 2 file (.exe + XMLInvoiceParser.log) là dùng lại y hệt.
+
+          3. LƯU Ý WINDOWS DEFENDER / SMARTSCREEN:
+             - Nếu Windows SmartScreen hiện cảnh báo do file chưa ký chứng chỉ thương mại: bấm "More info" (Thông tin thêm) -> "Run anyway" (Vẫn chạy).
+          EOF
+
+          python - <<'PY'
+          import os
+          import zipfile
+
+          src = "portable_win_pkg"
+          dst = "XML-Invoice-Parser-Windows-x64-Portable.zip"
+          with zipfile.ZipFile(dst, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+              for fname in sorted(os.listdir(src)):
+                  full = os.path.join(src, fname)
+                  if os.path.isfile(full):
+                      zf.write(full, fname)
+          print(f"Created {dst} ({os.path.getsize(dst) / (1024 * 1024):.2f} MB)")
+          PY
+
+          ls -lh XML-Invoice-Parser-Windows-x64.exe XML-Invoice-Parser-Windows-x64-Portable.zip
+
+      - name: Upload Windows x64 build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-rust-exe
+          path: |
+            XML-Invoice-Parser-Windows-x64.exe
+            XML-Invoice-Parser-Windows-x64-Portable.zip
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish Latest GitHub Release (Windows + Linux)
+    runs-on: ubuntu-24.04
+    needs:
+      - build-ubuntu24-appimage
+      - build-windows-x64-exe
+    if: always() && (needs.build-ubuntu24-appimage.result == 'success' || needs.build-windows-x64-exe.result == 'success')
+
+    steps:
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release_assets
+          merge-multiple: true
+
+      - name: Publish unified Latest GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          RELEASE_TAG="ubuntu24-appimage-build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          RELEASE_TITLE="XML Invoice Parser — Native Linux AppImage (Ubuntu 24.04 LTS • Build #${GITHUB_RUN_NUMBER})"
+          cd release_assets
+          ls -lh
+
+          RELEASE_FILES=()
+          for f in \
+            XML-Invoice-Parser-Windows-x64.exe \
+            XML-Invoice-Parser-Windows-x64-Portable.zip \
+            XML-Invoice-Parser-Ubuntu24.04-x86_64.AppImage \
+            XML-Invoice-Parser-Rust-x86_64.AppImage
+          do
+            if [[ -s "${f}" ]]; then
+              RELEASE_FILES+=("${f}")
+            fi
+          done
+
+          if [[ "${#RELEASE_FILES[@]}" -eq 0 ]]; then
+            echo "ERROR: No release files available to publish."
+            exit 1
+          fi
+
+          sha256sum "${RELEASE_FILES[@]}" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          RELEASE_FILES+=("SHA256SUMS.txt")
+
+          RELEASE_TAG="native-rust-v3.5-build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          RELEASE_TITLE="XML Invoice Parser — Native Rust (Windows x64 + Ubuntu 24.04 • Build #${GITHUB_RUN_NUMBER})"
           RELEASE_NOTES="$(printf '%s\n' \
-            "## XML Invoice Parser TT78/NĐ123 — Native Linux AppImage (Ubuntu 24.04 LTS)" \
+            "## XML Invoice Parser TT78/NĐ123 — Bản Native Rust Đa Nền Tảng (Windows 10/11 x64 + Ubuntu 24.04 LTS)" \
             "" \
-            "### Tải trực tiếp" \
+            "### 🪟 Tải trực tiếp cho Windows 10/11 (x64)" \
+            "- **File chạy trực tiếp (.exe độc lập 100% offline):** https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/XML-Invoice-Parser-Windows-x64.exe" \
+            "- **Gói Portable (.zip kèm hướng dẫn):** https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/XML-Invoice-Parser-Windows-x64-Portable.zip" \
+            "" \
+            "### 🐧 Tải trực tiếp cho Linux (Ubuntu 24.04 / Zorin 18)" \
             "- **Ubuntu 24.04 AppImage:** https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/XML-Invoice-Parser-Ubuntu24.04-x86_64.AppImage" \
             "- **Link chuẩn:** https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/XML-Invoice-Parser-Rust-x86_64.AppImage" \
             "" \
-            "### Cách chạy & cài đặt native trên Ubuntu 24.04" \
-            "1. Cài thư viện WebKitGTK 4.1 (nếu máy chưa có): \`sudo apt update && sudo apt install -y libwebkit2gtk-4.1-0\`" \
-            "2. Cấp quyền chạy: \`chmod +x XML-Invoice-Parser-Ubuntu24.04-x86_64.AppImage\`" \
-            "3. Mở trực tiếp (hỗ trợ FUSE3 gốc của Ubuntu 24.04, không cần libfuse2): \`./XML-Invoice-Parser-Ubuntu24.04-x86_64.AppImage\`" \
-            "4. Cài lối tắt vào menu Ubuntu Applications (tùy chọn): \`./XML-Invoice-Parser-Ubuntu24.04-x86_64.AppImage --install-desktop\`" \
-            "" \
-            "- Giao diện giống 100% file HTML mở trên Chrome, đóng gói sẵn toàn bộ thư viện chạy hoàn toàn **offline**." \
-            "- Bộ bóc tách XML/ZIP đa luồng viết bằng Rust (Rayon + SIMD memchr)." \
+            "### Điểm nổi bật chung trên cả Windows & Linux" \
+            "- **Tốc độ nạp siêu nhanh (<1s / 1.000 XML):** WalkDir + Rayon đa luồng tối đa nhân CPU + trích xuất SIMD `memchr` (bỏ qua khối chữ ký số `<DSCKS>`), đồng bộ JSON siêu gọn." \
+            "- **Portable `.log` kế bên file chạy:** Tự động quét hoặc tạo `XMLInvoiceParser.log` ngay cùng thư mục với `.exe` / `.AppImage` — copy thư mục 2 file sang bất kỳ máy Windows/Linux nào đều dùng lại y hệt." \
+            "- **100% Offline & GPU mượt mà:** Toàn bộ thư viện UI được nhúng sẵn, hiển thị tăng tốc GPU (WebView2 trên Windows 10/11, WebKitGTK 4.1 trên Ubuntu 24.04)." \
             "- Commit SHA: ${GITHUB_SHA}")"
 
           gh release create "${RELEASE_TAG}" \
-            XML-Invoice-Parser-Rust-x86_64.AppImage \
-            XML-Invoice-Parser-Ubuntu24.04-x86_64.AppImage \
-            SHA256SUMS.txt \
+            "${RELEASE_FILES[@]}" \
             --repo "${GITHUB_REPOSITORY}" \
             --title "${RELEASE_TITLE}" \
             --notes "${RELEASE_NOTES}" \
@@ -133,6 +281,10 @@ jobs:
             --latest
 
           {
+            echo "### 🪟 WINDOWS 10/11 x64 NATIVE RUST"
+            echo "- https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/XML-Invoice-Parser-Windows-x64.exe"
+            echo "- https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/XML-Invoice-Parser-Windows-x64-Portable.zip"
+            echo ""
             echo "### 🐧 UBUNTU 24.04 NATIVE RUST APPIMAGE"
             echo "- https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/XML-Invoice-Parser-Ubuntu24.04-x86_64.AppImage"
             echo "- https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/XML-Invoice-Parser-Rust-x86_64.AppImage"

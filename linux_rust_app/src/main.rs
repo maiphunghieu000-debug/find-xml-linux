@@ -1,3 +1,5 @@
+#![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
+
 mod parser;
 
 use serde::{Deserialize, Serialize};
@@ -5,8 +7,11 @@ use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
+#[cfg(feature = "embed-vendor")]
+use std::io::Cursor;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+#[cfg(not(target_os = "windows"))]
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -25,6 +30,19 @@ const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const INDEX_HTML: &str = include_str!("../../index.html");
 const PREFERRED_PORT: u16 = 47823;
 const DEFAULT_PORTABLE_LOG_NAME: &str = "XMLInvoiceParser.log";
+
+#[cfg(target_os = "windows")]
+const PLATFORM_ID: &str = "windows-x64-native";
+#[cfg(not(target_os = "windows"))]
+const PLATFORM_ID: &str = "ubuntu-24.04-native";
+
+#[cfg(target_os = "windows")]
+const WINDOW_TITLE: &str = "Trình Bóc Tách Hóa Đơn Điện Tử XML (TT78/NĐ123) — Windows Native";
+#[cfg(not(target_os = "windows"))]
+const WINDOW_TITLE: &str = "Trình Bóc Tách Hóa Đơn Điện Tử XML (TT78/NĐ123) — Ubuntu Native";
+
+#[cfg(feature = "embed-vendor")]
+const EMBEDDED_VENDOR_ZIP: &[u8] = include_bytes!("../vendor_bundle.zip");
 
 static PICKER_ACTIVE: AtomicBool = AtomicBool::new(false);
 static NEXT_JOB_ID: AtomicU64 = AtomicU64::new(1);
@@ -249,10 +267,18 @@ fn resolve_portable_log_path() -> PathBuf {
         return default_path;
     }
 
-    // Check if there is a `.log` file named after the AppImage stem or any compatible `.log` in the same folder
+    // Check if there is a `.log` file named after the AppImage or executable stem
     if let Some(appimage) = env::var_os("APPIMAGE") {
         let p = PathBuf::from(appimage);
         if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+            let sibling = base_dir.join(format!("{}.log", stem));
+            if sibling.is_file() && looks_like_portable_log(&sibling) {
+                return sibling;
+            }
+        }
+    }
+    if let Ok(exe) = env::current_exe() {
+        if let Some(stem) = exe.file_stem().and_then(|s| s.to_str()) {
             let sibling = base_dir.join(format!("{}.log", stem));
             if sibling.is_file() && looks_like_portable_log(&sibling) {
                 return sibling;
@@ -327,12 +353,22 @@ fn load_or_init_portable_state() -> (PathBuf, bool, PortableLogState) {
     let empty = PortableLogState::empty_now();
     let serialized = serde_json::to_string_pretty(&empty).unwrap_or_else(|_| "{}".to_string());
     if atomic_write_json(&path, &serialized).is_err() {
-        // Fallback to user data dir only if the AppImage directory is strictly read-only
+        // Fallback to user data dir only if the executable/AppImage directory is strictly read-only
+        #[cfg(target_os = "windows")]
+        let fallback_dir = env::var_os("LOCALAPPDATA")
+            .or_else(|| env::var_os("APPDATA"))
+            .or_else(|| env::var_os("USERPROFILE"))
+            .map(PathBuf::from)
+            .unwrap_or_else(env::temp_dir)
+            .join("XMLInvoiceParser");
+
+        #[cfg(not(target_os = "windows"))]
         let fallback_dir = env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
             .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
             .unwrap_or_else(|| PathBuf::from("/tmp"))
             .join("xml-invoice-parser-rust");
+
         let _ = fs::create_dir_all(&fallback_dir);
         path = fallback_dir.join(DEFAULT_PORTABLE_LOG_NAME);
         let _ = atomic_write_json(&path, &serialized);
@@ -350,6 +386,50 @@ fn save_portable_state(path: &Path, mut state: PortableLogState) -> Result<Porta
     Ok(state)
 }
 
+#[cfg(target_os = "windows")]
+fn pick_folders_native() -> PickerResult {
+    match rfd::FileDialog::new()
+        .set_title("Chọn thư mục chứa hóa đơn XML TT78/NĐ123")
+        .pick_folders()
+    {
+        Some(paths) if !paths.is_empty() => PickerResult::Selected(
+            paths
+                .into_iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect(),
+        ),
+        _ => PickerResult::Cancelled,
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn pick_files_native() -> PickerResult {
+    match rfd::FileDialog::new()
+        .set_title("Chọn file hóa đơn XML hoặc ZIP")
+        .add_filter("Hóa đơn XML / ZIP", &["xml", "XML", "zip", "ZIP"])
+        .pick_files()
+    {
+        Some(paths) if !paths.is_empty() => PickerResult::Selected(
+            paths
+                .into_iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect(),
+        ),
+        _ => PickerResult::Cancelled,
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn pick_folders_native() -> PickerResult {
+    pick_folders_out_of_process()
+}
+
+#[cfg(not(target_os = "windows"))]
+fn pick_files_native() -> PickerResult {
+    pick_files_out_of_process()
+}
+
+#[cfg(not(target_os = "windows"))]
 fn command_exists(name: &str) -> bool {
     if let Some(paths) = env::var_os("PATH") {
         for dir in env::split_paths(&paths) {
@@ -362,6 +442,7 @@ fn command_exists(name: &str) -> bool {
     false
 }
 
+#[cfg(not(target_os = "windows"))]
 fn parse_newline_paths(stdout: &[u8]) -> Vec<String> {
     String::from_utf8_lossy(stdout)
         .lines()
@@ -374,6 +455,7 @@ fn parse_newline_paths(stdout: &[u8]) -> Vec<String> {
 /// Runs native Linux folder chooser strictly out-of-process so the tao/WebKitGTK main loop
 /// NEVER blocks or triggers "Not Responding" on Zorin OS 18 / Ubuntu 24.04 (even with custom
 /// file managers like OpenXplorer or slow XDG portals).
+#[cfg(not(target_os = "windows"))]
 fn pick_folders_out_of_process() -> PickerResult {
     if command_exists("zenity") {
         let out = Command::new("zenity")
@@ -502,6 +584,7 @@ except Exception:
     PickerResult::Unavailable
 }
 
+#[cfg(not(target_os = "windows"))]
 fn pick_files_out_of_process() -> PickerResult {
     if command_exists("zenity") {
         let out = Command::new("zenity")
@@ -639,6 +722,110 @@ except Exception:
     PickerResult::Unavailable
 }
 
+enum VendorAssets {
+    #[cfg(feature = "embed-vendor")]
+    Embedded(HashMap<String, Vec<u8>>),
+    Dir(PathBuf),
+    None,
+}
+
+#[cfg(feature = "embed-vendor")]
+fn load_embedded_vendor_zip() -> Result<HashMap<String, Vec<u8>>, String> {
+    let reader = Cursor::new(EMBEDDED_VENDOR_ZIP);
+    let mut archive =
+        zip::ZipArchive::new(reader).map_err(|e| format!("Invalid embedded vendor zip: {}", e))?;
+    let mut map = HashMap::with_capacity(archive.len());
+    for i in 0..archive.len() {
+        let mut entry = match archive.by_index(i) {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+        if entry.is_dir() {
+            continue;
+        }
+        let normalized_name = entry
+            .name()
+            .replace('\\', "/")
+            .trim_start_matches("./")
+            .trim_start_matches('/')
+            .to_string();
+        if normalized_name.is_empty() {
+            continue;
+        }
+        let mut buf = Vec::with_capacity(entry.size() as usize);
+        if entry.read_to_end(&mut buf).is_ok() {
+            map.insert(normalized_name, buf);
+        }
+    }
+    Ok(map)
+}
+
+impl VendorAssets {
+    fn resolve() -> Self {
+        if let Some(dir) = resolve_vendor_dir() {
+            return Self::Dir(dir);
+        }
+        #[cfg(feature = "embed-vendor")]
+        {
+            if let Ok(map) = load_embedded_vendor_zip() {
+                return Self::Embedded(map);
+            }
+        }
+        Self::None
+    }
+
+    fn is_available(&self) -> bool {
+        !matches!(self, Self::None)
+    }
+
+    fn has_non_empty(&self, rel_path: &str) -> bool {
+        match self {
+            #[cfg(feature = "embed-vendor")]
+            Self::Embedded(map) => map.get(rel_path).map(|b| !b.is_empty()).unwrap_or(false),
+            Self::Dir(vdir) => {
+                let p = vdir.join(rel_path);
+                p.is_file() && fs::metadata(&p).map(|m| m.len() > 0).unwrap_or(false)
+            }
+            Self::None => false,
+        }
+    }
+
+    fn read_asset(&self, clean_rel: &Path) -> Option<Vec<u8>> {
+        match self {
+            #[cfg(feature = "embed-vendor")]
+            Self::Embedded(map) => {
+                let key = clean_rel
+                    .components()
+                    .filter_map(|c| match c {
+                        Component::Normal(s) => s.to_str(),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("/");
+                map.get(&key).cloned()
+            }
+            Self::Dir(vdir) => {
+                let full = vdir.join(clean_rel);
+                if full.is_file() {
+                    fs::read(&full).ok()
+                } else {
+                    None
+                }
+            }
+            Self::None => None,
+        }
+    }
+
+    fn describe(&self) -> String {
+        match self {
+            #[cfg(feature = "embed-vendor")]
+            Self::Embedded(map) => format!("embedded-exe-zip ({} files)", map.len()),
+            Self::Dir(vdir) => vdir.display().to_string(),
+            Self::None => "none".to_string(),
+        }
+    }
+}
+
 fn resolve_vendor_dir() -> Option<PathBuf> {
     if let Some(explicit) = env::var_os("XML_PARSER_VENDOR_DIR") {
         let p = PathBuf::from(explicit);
@@ -668,23 +855,18 @@ fn resolve_vendor_dir() -> Option<PathBuf> {
     None
 }
 
-fn render_html_for_desktop(vendor_dir: Option<&Path>) -> (String, usize) {
-    let Some(vdir) = vendor_dir else {
+fn render_html_for_desktop(vendor_assets: &VendorAssets) -> (String, usize) {
+    if !vendor_assets.is_available() {
         return (INDEX_HTML.to_string(), 0);
-    };
+    }
 
     let mut html = INDEX_HTML.to_string();
     let mut rewritten = 0usize;
 
     for &(cdn_url, rel_path) in VENDOR_REPLACEMENTS {
-        let local_file = vdir.join(rel_path);
-        if local_file.is_file() {
-            if let Ok(meta) = fs::metadata(&local_file) {
-                if meta.len() > 0 && html.contains(cdn_url) {
-                    html = html.replace(cdn_url, &format!("/vendor/{}", rel_path));
-                    rewritten += 1;
-                }
-            }
+        if vendor_assets.has_non_empty(rel_path) && html.contains(cdn_url) {
+            html = html.replace(cdn_url, &format!("/vendor/{}", rel_path));
+            rewritten += 1;
         }
     }
 
@@ -731,20 +913,39 @@ fn content_type_for_path(path: &Path) -> &'static [u8] {
 }
 
 fn resolve_webview_data_dir() -> PathBuf {
-    let base = env::var_os("XDG_DATA_HOME")
+    #[cfg(target_os = "windows")]
+    let dir = env::var_os("LOCALAPPDATA")
+        .or_else(|| env::var_os("APPDATA"))
+        .or_else(|| env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_else(env::temp_dir)
+        .join("XMLInvoiceParser")
+        .join("webview");
+
+    #[cfg(not(target_os = "windows"))]
+    let dir = env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
-        .unwrap_or_else(|| PathBuf::from("/tmp"));
-    let dir = base.join("xml-invoice-parser-rust").join("webview");
+        .unwrap_or_else(|| PathBuf::from("/tmp"))
+        .join("xml-invoice-parser-rust")
+        .join("webview");
+
     let _ = fs::create_dir_all(&dir);
     dir
 }
 
 fn resolve_downloads_dir() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    let base = env::var_os("USERPROFILE")
+        .map(|h| PathBuf::from(h).join("Downloads"))
+        .unwrap_or_else(env::temp_dir);
+
+    #[cfg(not(target_os = "windows"))]
     let base = env::var_os("XDG_DOWNLOAD_DIR")
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join("Downloads")))
         .unwrap_or_else(|| PathBuf::from("/tmp"));
+
     let _ = fs::create_dir_all(&base);
     base
 }
@@ -796,6 +997,12 @@ fn parse_query_job_id(full_url: &str) -> Option<u64> {
     None
 }
 
+#[cfg(target_os = "windows")]
+fn install_desktop_shortcut() -> Result<(), String> {
+    Err("Lệnh --install-desktop chỉ áp dụng cho Linux AppImage. Trên Windows, bạn có thể ghim trực tiếp file .exe vào Taskbar hoặc Start Menu.".to_string())
+}
+
+#[cfg(not(target_os = "windows"))]
 fn install_desktop_shortcut() -> Result<(), String> {
     let appimage_path = env::var("APPIMAGE").map_err(|_| {
         "Lệnh --install-desktop chỉ chạy khi mở trực tiếp từ file .AppImage.".to_string()
@@ -840,7 +1047,7 @@ fn install_desktop_shortcut() -> Result<(), String> {
 
 fn start_embedded_rust_server(
     initial_paths: Vec<String>,
-    vendor_dir: Option<PathBuf>,
+    vendor_assets: VendorAssets,
     portable_log_path: PathBuf,
     portable_existed: bool,
 ) -> Result<u16, String> {
@@ -854,10 +1061,10 @@ fn start_embedded_rust_server(
         .map(|a| a.port())
         .ok_or_else(|| "Failed to determine embedded server port".to_string())?;
 
-    let (rendered_html, offline_assets_count) = render_html_for_desktop(vendor_dir.as_deref());
+    let (rendered_html, offline_assets_count) = render_html_for_desktop(&vendor_assets);
     let rendered_html_arc = Arc::new(rendered_html);
     let initial_paths_arc = Arc::new(initial_paths);
-    let vendor_dir_arc = Arc::new(vendor_dir);
+    let vendor_assets_arc = Arc::new(vendor_assets);
     let portable_path_arc = Arc::new(portable_log_path);
     let portable_io_lock = Arc::new(Mutex::new(()));
     let scan_jobs: ScanJobStore = Arc::new(Mutex::new(HashMap::new()));
@@ -869,7 +1076,7 @@ fn start_embedded_rust_server(
             let method = request.method().clone();
             let initial_paths_clone = Arc::clone(&initial_paths_arc);
             let html_clone = Arc::clone(&rendered_html_arc);
-            let vendor_clone = Arc::clone(&vendor_dir_arc);
+            let vendor_clone = Arc::clone(&vendor_assets_arc);
             let portable_path_clone = Arc::clone(&portable_path_arc);
             let portable_lock_clone = Arc::clone(&portable_io_lock);
             let jobs_clone = Arc::clone(&scan_jobs);
@@ -886,28 +1093,23 @@ fn start_embedded_rust_server(
                 }
                 (Method::Get, path) if path.starts_with("/vendor/") => {
                     let rel = &path["/vendor/".len()..];
-                    if let (Some(vdir), Some(clean_rel)) =
-                        (vendor_clone.as_ref().as_deref(), sanitize_vendor_subpath(rel))
-                    {
-                        let full = vdir.join(clean_rel);
-                        if full.is_file() {
-                            if let Ok(bytes) = fs::read(&full) {
-                                let ct = Header::from_bytes(
-                                    &b"Content-Type"[..],
-                                    content_type_for_path(&full),
-                                )
-                                .unwrap();
-                                let cc = Header::from_bytes(
-                                    &b"Cache-Control"[..],
-                                    &b"public, max-age=86400"[..],
-                                )
-                                .unwrap();
-                                let resp = Response::from_data(bytes)
-                                    .with_header(ct)
-                                    .with_header(cc);
-                                let _ = request.respond(resp);
-                                return;
-                            }
+                    if let Some(clean_rel) = sanitize_vendor_subpath(rel) {
+                        if let Some(bytes) = vendor_clone.read_asset(&clean_rel) {
+                            let ct = Header::from_bytes(
+                                &b"Content-Type"[..],
+                                content_type_for_path(&clean_rel),
+                            )
+                            .unwrap();
+                            let cc = Header::from_bytes(
+                                &b"Cache-Control"[..],
+                                &b"public, max-age=86400"[..],
+                            )
+                            .unwrap();
+                            let resp = Response::from_data(bytes)
+                                .with_header(ct)
+                                .with_header(cc);
+                            let _ = request.respond(resp);
+                            return;
                         }
                     }
                     let resp = Response::from_string("Vendor Asset Not Found").with_status_code(404);
@@ -916,7 +1118,7 @@ fn start_embedded_rust_server(
                 (Method::Get, "/api/rust/info") => {
                     let body = serde_json::json!({
                         "engine": "rust-rayon-simd",
-                        "platform": "ubuntu-24.04-native",
+                        "platform": PLATFORM_ID,
                         "version": APP_VERSION,
                         "threads": rayon::current_num_threads(),
                         "offlineAssets": offline_assets_count,
@@ -978,7 +1180,7 @@ fn start_embedded_rust_server(
                         respond_json(request, 200, r#"{"busy":true}"#.to_string());
                         return;
                     };
-                    match pick_folders_out_of_process() {
+                    match pick_folders_native() {
                         PickerResult::Selected(paths) => {
                             let body = serde_json::json!({ "paths": paths }).to_string();
                             respond_json(request, 200, body);
@@ -1000,7 +1202,7 @@ fn start_embedded_rust_server(
                         respond_json(request, 200, r#"{"busy":true}"#.to_string());
                         return;
                     };
-                    match pick_files_out_of_process() {
+                    match pick_files_native() {
                         PickerResult::Selected(paths) => {
                             let body = serde_json::json!({ "paths": paths }).to_string();
                             respond_json(request, 200, body);
@@ -1207,8 +1409,10 @@ fn respond_json(request: tiny_http::Request, status: u16, body: String) {
 }
 
 fn check_offline_bundle() -> Result<(), String> {
-    let vdir = resolve_vendor_dir()
-        .ok_or_else(|| "Offline vendor directory not found inside AppDir/AppImage".to_string())?;
+    let vendor_assets = VendorAssets::resolve();
+    if !vendor_assets.is_available() {
+        return Err("Offline vendor bundle not found (neither external vendor dir nor embedded zip)".to_string());
+    }
     let required_core = [
         "jquery-3.6.0.min.js",
         "tailwindcss.js",
@@ -1224,9 +1428,7 @@ fn check_offline_bundle() -> Result<(), String> {
     ];
     let mut missing = Vec::new();
     for rel in required_core {
-        let p = vdir.join(rel);
-        let ok = p.is_file() && fs::metadata(&p).map(|m| m.len() > 0).unwrap_or(false);
-        if !ok {
+        if !vendor_assets.has_non_empty(rel) {
             missing.push(rel);
         }
     }
@@ -1236,7 +1438,7 @@ fn check_offline_bundle() -> Result<(), String> {
             missing.join(", ")
         ));
     }
-    let (html, rewritten) = render_html_for_desktop(Some(&vdir));
+    let (html, rewritten) = render_html_for_desktop(&vendor_assets);
     if rewritten < required_core.len() {
         return Err(format!(
             "Expected at least {} offline CDN rewrites, got {}",
@@ -1252,7 +1454,7 @@ fn check_offline_bundle() -> Result<(), String> {
     println!(
         "OFFLINE-CHECK PASSED: {} assets bundled in {} ({} CDN links localized)",
         required_core.len(),
-        vdir.display(),
+        vendor_assets.describe(),
         rewritten
     );
     Ok(())
@@ -1263,22 +1465,22 @@ fn main() {
 
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "xml-invoice-parser-rust {} — Trình Bóc Tách Hóa Đơn Điện Tử XML TT78/NĐ123 (Ubuntu 24.04 / Zorin 18 Native Rust • GPU UI • Portable .log)\n\n\
+            "xml-invoice-parser-rust {} ({}) — Trình Bóc Tách Hóa Đơn Điện Tử XML TT78/NĐ123 (Native Rust • GPU UI • Portable .log)\n\n\
              Cách dùng:\n  \
              xml-invoice-parser-rust [THƯ_MỤC_HOẶC_FILE_XML_ZIP...]\n  \
-             xml-invoice-parser-rust --install-desktop   Cài lối tắt vào menu Applications\n  \
+             xml-invoice-parser-rust --install-desktop   Cài lối tắt vào menu Applications (Linux)\n  \
              xml-invoice-parser-rust --version\n  \
              xml-invoice-parser-rust --self-test\n  \
              xml-invoice-parser-rust --check-offline",
-            APP_VERSION
+            APP_VERSION, PLATFORM_ID
         );
         return;
     }
 
     if args.iter().any(|a| a == "--version" || a == "-V") {
         println!(
-            "xml-invoice-parser-rust {} (Ubuntu 24.04 / Zorin 18 Native Desktop • GPU UI + Portable .log + Parallel Streaming Rayon SIMD)",
-            APP_VERSION
+            "xml-invoice-parser-rust {} ({} • GPU UI + Portable .log + Parallel Streaming Rayon SIMD)",
+            APP_VERSION, PLATFORM_ID
         );
         return;
     }
@@ -1297,8 +1499,9 @@ fn main() {
         match parser::run_self_test() {
             Ok(()) => {
                 println!(
-                    "SELF-TEST PASSED: XML Invoice Parser Rust v{} ({} Rayon threads, embedded UI {} bytes)",
+                    "SELF-TEST PASSED: XML Invoice Parser Rust v{} [{}] ({} Rayon threads, embedded UI {} bytes)",
                     APP_VERSION,
+                    PLATFORM_ID,
                     rayon::current_num_threads(),
                     INDEX_HTML.len()
                 );
@@ -1327,17 +1530,17 @@ fn main() {
         .filter(|p| Path::new(p).exists())
         .collect();
 
-    // Auto-scan or auto-create XMLInvoiceParser.log right next to the AppImage/binary on launch
+    // Auto-scan or auto-create XMLInvoiceParser.log right next to the AppImage/exe on launch
     let (portable_log_path, portable_existed, _) = load_or_init_portable_state();
 
-    let vendor_dir = resolve_vendor_dir();
+    let vendor_assets = VendorAssets::resolve();
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy_drop = event_loop.create_proxy();
     let proxy_dl = event_loop.create_proxy();
 
     let port = match start_embedded_rust_server(
         initial_paths,
-        vendor_dir,
+        vendor_assets,
         portable_log_path,
         portable_existed,
     ) {
@@ -1351,14 +1554,14 @@ fn main() {
     let app_url = format!("http://127.0.0.1:{}/", port);
 
     let window = match WindowBuilder::new()
-        .with_title("Trình Bóc Tách Hóa Đơn Điện Tử XML (TT78/NĐ123) — Ubuntu Native")
+        .with_title(WINDOW_TITLE)
         .with_inner_size(LogicalSize::new(1360.0, 860.0))
         .with_min_inner_size(LogicalSize::new(900.0, 600.0))
         .build(&event_loop)
     {
         Ok(w) => w,
         Err(e) => {
-            eprintln!("ERROR: Failed to create native Linux window: {}", e);
+            eprintln!("ERROR: Failed to create native window: {}", e);
             std::process::exit(1);
         }
     };
@@ -1367,7 +1570,7 @@ fn main() {
     let mut web_context = WebContext::new(Some(data_dir));
 
     let builder = WebViewBuilder::with_web_context(&mut web_context)
-        .with_initialization_script("window.__LINUX_RUST_DESKTOP__ = true;")
+        .with_initialization_script("window.__LINUX_RUST_DESKTOP__ = true; window.__NATIVE_RUST_DESKTOP__ = true;")
         .with_url(&app_url)
         .with_drag_drop_handler(move |event| {
             if let DragDropEvent::Drop { paths, .. } = event {

@@ -2954,7 +2954,7 @@
             if (count > 0 && window.__LINUX_RUST_DESKTOP__) {
                 btn.style.display = 'flex';
                 const pathsArr = Array.from(loadedSourcePaths);
-                const lastLabel = pathsArr[pathsArr.length - 1].split('/').pop() || pathsArr[pathsArr.length - 1];
+                const lastLabel = pathsArr[pathsArr.length - 1].replace(/[\\/]+$/, '').split(/[\\/]/).pop() || pathsArr[pathsArr.length - 1];
                 btn.title = 'Quét lại để bổ sung hóa đơn mới mà giữ nguyên mọi bộ lọc hiện tại:\n' + pathsArr.join('\n');
                 btn.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg> Quét lại thư mục đã mở (${count === 1 ? lastLabel : count + ' nguồn'})`;
             } else {

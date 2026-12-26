@@ -55,14 +55,14 @@ done
 cat > "${VENDOR_DIR}/fonts.css" <<'EOF'
 @font-face {
   font-family: 'Inter';
-  src: local('Inter'), local('Ubuntu'), local('Noto Sans'), local('DejaVu Sans'), local('Liberation Sans');
+  src: local('Inter'), local('Segoe UI'), local('Ubuntu'), local('Noto Sans'), local('DejaVu Sans'), local('Liberation Sans');
   font-weight: 400 700;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
   font-family: 'Roboto Mono';
-  src: local('Roboto Mono'), local('JetBrains Mono'), local('Ubuntu Mono'), local('DejaVu Sans Mono'), local('Liberation Mono');
+  src: local('Roboto Mono'), local('JetBrains Mono'), local('Cascadia Mono'), local('Consolas'), local('Ubuntu Mono'), local('DejaVu Sans Mono'), local('Liberation Mono');
   font-weight: 400 600;
   font-style: normal;
   font-display: swap;

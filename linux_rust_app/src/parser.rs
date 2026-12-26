@@ -899,12 +899,19 @@ fn parse_xml_invoice_internal(
         "ThuMucHoaDon".to_string()
     };
 
-    let seller_node = get_section(xml_str, &["NBan", "nban", "Seller", "SellerInfo"]);
-    let buyer_node = get_section(xml_str, &["NMua", "nmua", "Buyer", "BuyerInfo"]);
+    let dlhdon_section = get_section(xml_str, &["DLHDon", "dlhdon"]);
+    let core_xml = if dlhdon_section.is_empty() {
+        xml_str
+    } else {
+        dlhdon_section
+    };
+
+    let seller_node = get_section(core_xml, &["NBan", "nban", "Seller", "SellerInfo"]);
+    let buyer_node = get_section(core_xml, &["NMua", "nmua", "Buyer", "BuyerInfo"]);
 
     let seller_tax = get_tag_value(seller_node, &["MST", "mst", "TaxCode"]);
-    let series = get_tag_value(xml_str, &["KHHDon", "khhdon", "InvoiceSeries", "KHMSHDon"]);
-    let number = get_tag_value(xml_str, &["SHDon", "shdon", "InvoiceNumber", "SoHDon"]);
+    let series = get_tag_value(core_xml, &["KHHDon", "khhdon", "InvoiceSeries", "KHMSHDon"]);
+    let number = get_tag_value(core_xml, &["SHDon", "shdon", "InvoiceNumber", "SoHDon"]);
     let seller_name = get_tag_value(seller_node, &["Ten", "ten", "Name", "SellerName"]);
 
     if number.is_empty() && seller_tax.is_empty() && seller_name.is_empty() {
@@ -917,7 +924,7 @@ fn parse_xml_invoice_internal(
     let buyer_address = get_tag_value(buyer_node, &["DChi", "dchi", "Address", "DiaChi"]);
 
     let mut lookup_url = get_tag_value(
-        xml_str,
+        core_xml,
         &[
             "UrlTraCuu",
             "urltracuu",
@@ -931,7 +938,7 @@ fn parse_xml_invoice_internal(
         ],
     );
     let mut lookup_code = get_tag_value(
-        xml_str,
+        core_xml,
         &[
             "MaTraCuu",
             "matracuu",
@@ -948,7 +955,7 @@ fn parse_xml_invoice_internal(
     );
 
     if lookup_url.is_empty() || lookup_code.is_empty() {
-        for block in find_all_tag_inners(xml_str, "TTin") {
+        for block in find_all_tag_inners(core_xml, "TTin") {
             let ttruong = get_tag_value(block, &["TTruong", "ttruong"]).to_lowercase();
             let dlieu = get_tag_value(block, &["DLieu", "dlieu"]);
             if !ttruong.is_empty() && !dlieu.is_empty() {
@@ -978,7 +985,7 @@ fn parse_xml_invoice_internal(
     }
 
     let ttoan = get_section(
-        xml_str,
+        core_xml,
         &["TToan", "ttoan", "TongHop", "tonghop", "Payment", "Total"],
     );
     let total_amount_tags = [
@@ -997,7 +1004,7 @@ fn parse_xml_invoice_internal(
     let raw_total = {
         let a = get_tag_value(ttoan, &total_amount_tags);
         if a.is_empty() {
-            get_tag_value(xml_str, &total_amount_tags)
+            get_tag_value(core_xml, &total_amount_tags)
         } else {
             a
         }
@@ -1018,7 +1025,7 @@ fn parse_xml_invoice_internal(
     let raw_before = {
         let a = get_tag_value(ttoan, &before_tax_tags);
         if a.is_empty() {
-            get_tag_value(xml_str, &before_tax_tags)
+            get_tag_value(core_xml, &before_tax_tags)
         } else {
             a
         }
@@ -1038,7 +1045,7 @@ fn parse_xml_invoice_internal(
     let raw_tax = {
         let a = get_tag_value(ttoan, &tax_amount_tags);
         if a.is_empty() {
-            get_tag_value(xml_str, &tax_amount_tags)
+            get_tag_value(core_xml, &tax_amount_tags)
         } else {
             a
         }
@@ -1049,16 +1056,26 @@ fn parse_xml_invoice_internal(
         total_amount = total_before_tax + tax_amount;
     }
 
-    let mccqt = get_tag_value(
-        xml_str,
-        &["MCCQT", "mccqt", "MaCQT", "macqt", "MDCQThue", "mdcqthue"],
-    );
+    let mccqt = {
+        let m = get_tag_value(
+            core_xml,
+            &["MCCQT", "mccqt", "MaCQT", "macqt", "MDCQThue", "mdcqthue"],
+        );
+        if !m.is_empty() {
+            m
+        } else {
+            get_tag_value(
+                xml_str,
+                &["MCCQT", "mccqt", "MaCQT", "macqt", "MDCQThue", "mdcqthue"],
+            )
+        }
+    };
     let payment_method = {
         let a = get_tag_value(ttoan, &["HTTT", "httt", "PaymentMethod", "HThucTT"]);
         if !a.is_empty() {
             a
         } else {
-            let b = get_tag_value(xml_str, &["HTTT", "httt", "PaymentMethod"]);
+            let b = get_tag_value(core_xml, &["HTTT", "httt", "PaymentMethod"]);
             if !b.is_empty() {
                 b
             } else {
@@ -1068,7 +1085,7 @@ fn parse_xml_invoice_internal(
     };
 
     let mut invoice_type_name =
-        get_tag_value(xml_str, &["THDon", "thdon", "InvoiceName", "TenHDon"]);
+        get_tag_value(core_xml, &["THDon", "thdon", "InvoiceName", "TenHDon"]);
     if invoice_type_name.is_empty() {
         invoice_type_name = if series.starts_with('1') {
             "Hóa đơn giá trị gia tăng (1C...)".to_string()
@@ -1092,14 +1109,14 @@ fn parse_xml_invoice_internal(
     };
 
     let date = get_tag_value(
-        xml_str,
+        core_xml,
         &["NLap", "nlap", "IssueDate", "InvoiceDate", "NgayLap"],
     );
 
     let dshhdvu = {
-        let s = get_section(xml_str, &["DSHHDVu", "dshhdvu", "InvoiceLines"]);
+        let s = get_section(core_xml, &["DSHHDVu", "dshhdvu", "InvoiceLines"]);
         if s.is_empty() {
-            xml_str
+            core_xml
         } else {
             s
         }
