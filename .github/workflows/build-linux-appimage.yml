@@ -255,28 +255,32 @@ jobs:
 
           RELEASE_TAG="native-rust-v3.5-build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
           RELEASE_TITLE="XML Invoice Parser — Native Rust (Windows x64 + Ubuntu 24.04 • Build #${GITHUB_RUN_NUMBER})"
-          RELEASE_NOTES="$(printf '%s\n' \
-            "## XML Invoice Parser TT78/NĐ123 — Bản Native Rust Đa Nền Tảng (Windows 10/11 x64 + Ubuntu 24.04 LTS)" \
-            "" \
-            "### 🪟 Tải trực tiếp cho Windows 10/11 (x64)" \
-            "- **File chạy trực tiếp (.exe độc lập 100% offline):** https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/XML-Invoice-Parser-Windows-x64.exe" \
-            "- **Gói Portable (.zip kèm hướng dẫn):** https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/XML-Invoice-Parser-Windows-x64-Portable.zip" \
-            "" \
-            "### 🐧 Tải trực tiếp cho Linux (Ubuntu 24.04 / Zorin 18)" \
-            "- **Ubuntu 24.04 AppImage:** https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/XML-Invoice-Parser-Ubuntu24.04-x86_64.AppImage" \
-            "- **Link chuẩn:** https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/XML-Invoice-Parser-Rust-x86_64.AppImage" \
-            "" \
-            "### Điểm nổi bật chung trên cả Windows & Linux" \
-            "- **Tốc độ nạp siêu nhanh (<1s / 1.000 XML):** WalkDir + Rayon đa luồng tối đa nhân CPU + trích xuất SIMD `memchr` (bỏ qua khối chữ ký số `<DSCKS>`), đồng bộ JSON siêu gọn." \
-            "- **Portable `.log` kế bên file chạy:** Tự động quét hoặc tạo `XMLInvoiceParser.log` ngay cùng thư mục với `.exe` / `.AppImage` — copy thư mục 2 file sang bất kỳ máy Windows/Linux nào đều dùng lại y hệt." \
-            "- **100% Offline & GPU mượt mà:** Toàn bộ thư viện UI được nhúng sẵn, hiển thị tăng tốc GPU (WebView2 trên Windows 10/11, WebKitGTK 4.1 trên Ubuntu 24.04)." \
-            "- Commit SHA: ${GITHUB_SHA}")"
+
+          cat > RELEASE_NOTES.md <<'EOF'
+          ## XML Invoice Parser TT78/NĐ123 — Bản Native Rust Đa Nền Tảng (Windows 10/11 x64 + Ubuntu 24.04 LTS)
+
+          ### 🪟 Tải trực tiếp cho Windows 10/11 (x64)
+          - **File chạy trực tiếp (.exe độc lập 100% offline):** https://github.com/__REPO__/releases/latest/download/XML-Invoice-Parser-Windows-x64.exe
+          - **Gói Portable (.zip kèm hướng dẫn):** https://github.com/__REPO__/releases/latest/download/XML-Invoice-Parser-Windows-x64-Portable.zip
+
+          ### 🐧 Tải trực tiếp cho Linux (Ubuntu 24.04 / Zorin 18)
+          - **Ubuntu 24.04 AppImage:** https://github.com/__REPO__/releases/latest/download/XML-Invoice-Parser-Ubuntu24.04-x86_64.AppImage
+          - **Link chuẩn:** https://github.com/__REPO__/releases/latest/download/XML-Invoice-Parser-Rust-x86_64.AppImage
+
+          ### Điểm nổi bật chung trên cả Windows & Linux
+          - **Tốc độ nạp siêu nhanh (<1s / 1.000 XML):** WalkDir + Rayon đa luồng tối đa nhân CPU + trích xuất SIMD `memchr` (bỏ qua khối chữ ký số `<DSCKS>`), đồng bộ JSON siêu gọn.
+          - **Portable `.log` kế bên file chạy:** Tự động quét hoặc tạo `XMLInvoiceParser.log` ngay cùng thư mục với `.exe` / `.AppImage` — copy thư mục 2 file sang bất kỳ máy Windows/Linux nào đều dùng lại y hệt.
+          - **100% Offline & GPU mượt mà:** Toàn bộ thư viện UI được nhúng sẵn, hiển thị tăng tốc GPU (WebView2 trên Windows 10/11, WebKitGTK 4.1 trên Ubuntu 24.04).
+          - Commit SHA: `__SHA__`
+          EOF
+
+          sed -i "s|__REPO__|${GITHUB_REPOSITORY}|g; s|__SHA__|${GITHUB_SHA}|g" RELEASE_NOTES.md
 
           gh release create "${RELEASE_TAG}" \
             "${RELEASE_FILES[@]}" \
             --repo "${GITHUB_REPOSITORY}" \
             --title "${RELEASE_TITLE}" \
-            --notes "${RELEASE_NOTES}" \
+            --notes-file RELEASE_NOTES.md \
             --target "${GITHUB_SHA}" \
             --latest
 
